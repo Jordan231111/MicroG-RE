@@ -68,7 +68,7 @@ import org.microg.gms.common.Constants
 import org.microg.gms.common.GmsService
 import org.microg.gms.common.PackageUtils
 import org.microg.gms.games.achievements.AchievementsApiClient
-import org.microg.gms.games.achievements.AchievementDefinition
+import org.microg.gms.games.achievements.AchievementDefinitionsListResponse
 import org.microg.gms.games.achievements.PlayerAchievement
 import org.microg.gms.games.achievements.getAchievementState
 import org.microg.gms.games.leaderboards.LeaderboardsApiClient
@@ -78,6 +78,7 @@ import org.microg.gms.games.utils.AccountPromptManager
 import org.microg.gms.utils.warnOnTransactionIssues
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.regex.Pattern
 
 private const val TAG = "GamesService"
@@ -111,25 +112,19 @@ class GamesService : BaseService(TAG, GmsService.GAMES) {
                 val scopes = request.scopes.toList().realScopes
                 Log.d(TAG, "handleServiceRequest scopes to ${scopes.joinToString(" ")}")
 
-                Log.d(TAG, "handleServiceRequest request.account ${request.account?.name}")
-                var currentAccount = if (request.account?.name == AuthConstants.DEFAULT_ACCOUNT) {
+                val currentAccount = if (request.account?.name == AuthConstants.DEFAULT_ACCOUNT) {
                     GamesConfigurationService.getDefaultAccount(this@GamesService, packageName)
                 } else {
                     request.account
                 }
-
-                Log.d(TAG, "handleServiceRequest currentAccount to ${currentAccount?.name}")
                 val account = currentAccount
                     ?: GamesConfigurationService.getDefaultAccount(this@GamesService, GAMES_PACKAGE_NAME)
                     ?: AccountManager.get(this@GamesService).getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE).find { targetAccount ->
                         checkAccountAuthStatus(this@GamesService, packageName, arrayListOf(Scope(Scopes.GAMES_LITE)), targetAccount) }
                     ?: return@launchWhenStarted sendSignInRequired()
 
-                Log.d(TAG, "handleServiceRequest account to ${account.name}")
-
                 val authManager = AuthManager(this@GamesService, account.name, packageName, "oauth2:${scopes.joinToString(" ")}")
                 if (!authManager.isPermitted && !AuthPrefs.isTrustGooglePermitted(this@GamesService)) {
-                    Log.d(TAG, "Not permitted to use $account for ${scopes.toList()}, sign in required")
                     return@launchWhenStarted sendSignInRequired(account)
                 }
 
@@ -145,7 +140,7 @@ class GamesService : BaseService(TAG, GmsService.GAMES) {
 
                 GamesConfigurationService.setDefaultAccount(this@GamesService, packageName, account)
 
-                val player = JSONObject(GamesConfigurationService.getPlayer(this@GamesService, account)).toPlayer()
+                val player = JSONObject(GamesConfigurationService.getPlayer(this@GamesService, account, packageName)).toPlayer()
 
                 // RE changes start
                 // The connecting popup used a system overlay window, which is not supported
@@ -222,7 +217,6 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
     }
 
     override fun getCurrentAccountName(): String? {
-        Log.d(TAG, "getCurrentAccountName called: ${account.name}")
         return account.name
     }
 
@@ -243,14 +237,13 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
     }
 
     override fun getCurrentPlayerId(): String? {
-        Log.d(TAG, "getCurrentPlayerId called: ${player.playerId}")
         return player.playerId
     }
 
     override fun getCurrentPlayer(): DataHolder? {
         val player = player
         return if (player is PlayerEntity) {
-            DataHolder.builder(PlayerColumns.CURRENT_PLAYER_COLUMNS.toTypedArray()).withRow(player.toContentValues()).build(CommonStatusCodes.SUCCESS)
+            playerData(player, GamesStatusCodes.OK.code)
         } else {
             DataHolder.builder(PlayerColumns.CURRENT_PLAYER_COLUMNS.toTypedArray()).build(CommonStatusCodes.SIGN_IN_REQUIRED)
         }
@@ -271,32 +264,46 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
                 val loaded = if (!forceReload && isCurrentPlayer && cached != null) {
                     cached
                 } else {
-                    fetchPlayer(context, gamesToken(), if (isCurrentPlayer) "me" else playerId!!).toPlayer()
-                        .also { if (isCurrentPlayer) player = it }
+                    val response = fetchPlayer(context, gamesToken(), if (isCurrentPlayer) "me" else playerId!!)
+                    val fresh = response.toPlayer()
+                    if (isCurrentPlayer) {
+                        GamesConfigurationService.setPlayer(context, account, response.toString(), packageName)
+                        player = fresh
+                    }
+                    fresh
                 }
                 playerData(loaded, GamesStatusCodes.OK.code)
             } catch (e: CancellationException) {
-                sendPlayerResult(callbacks, DataHolder.empty(GamesStatusCodes.INTERRUPTED.code))
+                deliver(DataHolder.empty(GamesStatusCodes.INTERRUPTED.code), callbacks::onPlayersLoaded)
                 throw e
             } catch (e: Exception) {
-                val networkFailure = e is NetworkError || e is TimeoutError ||
-                    (e is VolleyError && (e.networkResponse?.statusCode ?: 0) >= 500)
+                val networkFailure = e.isNetworkFailure()
                 if (networkFailure && isCurrentPlayer && cached != null) {
                     playerData(cached, GamesStatusCodes.NETWORK_ERROR_STALE_DATA.code)
                 } else {
                     DataHolder.empty(if (networkFailure) GamesStatusCodes.NETWORK_ERROR_NO_DATA.code else GamesStatusCodes.INTERNAL_ERROR.code)
                 }
             }
-            sendPlayerResult(callbacks, result)
+            deliver(result, callbacks::onPlayersLoaded)
         }
     }
 
-    private fun sendPlayerResult(callbacks: IGamesCallbacks, result: DataHolder) {
+    private fun Exception.isNetworkFailure() = this is IOException || this is NetworkError || this is TimeoutError ||
+        (this is VolleyError && (networkResponse?.statusCode ?: 0) >= 500)
+
+    private fun Exception.gamesFailure() = when {
+        this is CancellationException -> GamesStatusCodes.INTERRUPTED
+        isNetworkFailure() -> GamesStatusCodes.NETWORK_ERROR_OPERATION_FAILED
+        else -> GamesStatusCodes.INTERNAL_ERROR
+    }
+
+    // A disconnected client must not turn a completed request into a second callback.
+    private inline fun deliver(result: DataHolder, callback: (DataHolder) -> Unit) {
         result.use {
             try {
-                callbacks.onPlayersLoaded(it)
+                callback(it)
             } catch (e: RemoteException) {
-                Log.d(TAG, "Player callback disconnected")
+                Log.d(TAG, "Games callback disconnected")
             }
         }
     }
@@ -313,17 +320,21 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
     }
 
     private fun submitScoreInternal(callbacks: IGamesCallbacks?, leaderboardId: String?, score: Long, scoreTag: String?) {
-        lifecycleScope.launchWhenStarted {
-            val result = runCatching {
+        lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var status = GamesStatusCodes.OK
+            val response = try {
+                currentCoroutineContext().ensureActive()
                 require(!leaderboardId.isNullOrBlank()) { "Missing leaderboard ID" }
                 LeaderboardsApiClient.submitLeaderboardScores(context, gamesToken(), leaderboardId, score.toString(), scoreTag)
+            } catch (e: Exception) {
+                status = e.gamesFailure()
+                Log.w(TAG, "Score submission failed: $status")
+                null
             }
-            result.onFailure { Log.w(TAG, "Could not submit leaderboard score", it) }
-            callbacks?.onScoreSubmitted(scoreSubmissionData(
-                leaderboardId.orEmpty(), score, scoreTag,
-                result.getOrNull(),
-                if (result.isSuccess) GamesStatusCodes.OK.code else GamesStatusCodes.NETWORK_ERROR_OPERATION_FAILED.code
-            ))
+            if (callbacks != null) {
+                deliver(scoreSubmissionData(leaderboardId.orEmpty(), score, scoreTag, response, status.code),
+                    callbacks::onScoreSubmitted)
+            }
         }
     }
 
@@ -335,19 +346,20 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
         // three rows, indexed daily (0), weekly (1), then all-time (2).
         val columns = arrayOf("leaderboardId", "playerId", "timeSpan", "hasResult", "rawScore", "formattedScore", "newBest", "scoreTag")
         val builder = DataHolder.builder(columns)
+        val playerId = player.playerId
         for ((index, span) in listOf("DAILY", "WEEKLY", "ALL_TIME").withIndex()) {
             val newBest = response?.beatenScoreTimeSpans?.any { it.equals(span, ignoreCase = true) } == true
             val previousBest = response?.unbeatenScores?.firstOrNull { it.timeSpan?.equals(span, ignoreCase = true) == true }
             val hasResult = newBest || previousBest != null
             builder.withRow(ContentValues().apply {
                 put("leaderboardId", leaderboardId)
-                put("playerId", player.playerId)
+                put("playerId", playerId)
                 put("timeSpan", index)
                 put("hasResult", hasResult)
                 put("rawScore", if (newBest) score else previousBest?.score?.toLongOrNull() ?: 0L)
-                put("formattedScore", if (newBest) response?.formattedScore ?: score.toString() else previousBest?.formattedScore)
+                put("formattedScore", if (newBest) response?.formattedScore?.takeIf { it.isNotBlank() } ?: score.toString() else previousBest?.formattedScore)
                 put("newBest", newBest)
-                put("scoreTag", if (newBest) response?.scoreTag ?: scoreTag else previousBest?.scoreTag)
+                put("scoreTag", if (newBest) response?.scoreTag?.takeIf { it.isNotEmpty() } ?: scoreTag else previousBest?.scoreTag)
             })
         }
         return builder.build(statusCode)
@@ -677,25 +689,31 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
         return null
     }
 
+    private suspend fun <T> forEachAchievement(
+        loadPage: suspend (String?) -> AchievementDefinitionsListResponse<T>,
+        consume: (T) -> Unit
+    ) {
+        val seen = mutableSetOf<String>()
+        var page: String? = null
+        while (true) {
+            val response = loadPage(page)
+            response.items.forEach(consume)
+            val next = response.nextPageToken?.takeIf { it.isNotBlank() } ?: return
+            check(seen.add(next)) { "Repeated achievement page" }
+            page = next
+        }
+    }
+
     override fun loadAchievementsV2(callbacks: IGamesCallbacks?, forceReload: Boolean) {
-        lifecycleScope.launchWhenStarted {
-            runCatching {
+        if (callbacks == null) return
+        lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val result = try {
+                currentCoroutineContext().ensureActive()
                 val token = gamesToken()
                 val progress = mutableMapOf<String, PlayerAchievement>()
-                var pageToken: String? = null
-                do {
-                    val response = AchievementsApiClient.requestPlayerAllAchievements(context, token, pageToken)
-                    response.items.forEach { item -> item.id?.let { progress[it] = item } }
-                    pageToken = response.nextPageToken?.takeIf { it.isNotBlank() }
-                } while (pageToken != null)
-
-                val definitions = mutableListOf<AchievementDefinition>()
-                pageToken = null
-                do {
-                    val response = AchievementsApiClient.requestGameAllAchievements(context, token, pageToken)
-                    definitions.addAll(response.items)
-                    pageToken = response.nextPageToken?.takeIf { it.isNotBlank() }
-                } while (pageToken != null)
+                forEachAchievement({ AchievementsApiClient.requestPlayerAllAchievements(context, token, it) }) { item ->
+                    item.id?.let { progress[it] = item }
+                }
 
                 val achievementColumns = listOf(
                     "external_achievement_id", "external_game_id", "type", "name", "description",
@@ -705,12 +723,12 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
                 )
                 val columns = (achievementColumns + PlayerColumns.CURRENT_PLAYER_COLUMNS).distinct().toTypedArray()
                 val builder = DataHolder.builder(columns)
-                for (definition in definitions) {
+                // withRow copies ContentValues. Reuse the common player and game fields for this page set.
+                val row = (player as? PlayerEntity)?.toContentValues() ?: ContentValues()
+                row.put("external_game_id", gameAppId())
+                forEachAchievement({ AchievementsApiClient.requestGameAllAchievements(context, token, it) }) { definition ->
                     val state = progress[definition.id]
-                    val player = player
-                    val row = if (player is PlayerEntity) player.toContentValues() else ContentValues()
                     row.put("external_achievement_id", definition.id)
-                    row.put("external_game_id", gameAppId())
                     row.put("type", definition.achievementType)
                     row.put("name", definition.name)
                     row.put("description", definition.description)
@@ -727,12 +745,13 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
                     row.put("unlocked_icon_image_url", definition.unlockedIconUrl)
                     builder.withRow(row)
                 }
-                callbacks?.onAchievementsLoaded(builder.build(CommonStatusCodes.SUCCESS))
-                Log.d(TAG, "Achievement callback completed for $packageName: status=0 rows=${definitions.size}")
-            }.onFailure {
-                Log.w(TAG, "Could not load achievements", it)
-                callbacks?.onAchievementsLoaded(DataHolder.empty(GamesStatusCodes.NETWORK_ERROR_OPERATION_FAILED.code))
+                builder.build(GamesStatusCodes.OK.code)
+            } catch (e: Exception) {
+                val status = e.gamesFailure()
+                Log.w(TAG, "Achievement load failed: $status")
+                DataHolder.empty(status.code)
             }
+            deliver(result, callbacks::onAchievementsLoaded)
         }
     }
 

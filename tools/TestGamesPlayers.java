@@ -51,7 +51,20 @@ public final class TestGamesPlayers {
         equal(null, player.getClass().getMethod("getLevelInfo").invoke(player));
         for (String optional : new String[]{"title", "experienceInfo", "avatarImageUrl"}) {
             JSONObject value = new JSONObject(minimal.toString()).put(optional, JSONObject.NULL);
-            equal("synthetic-player", player.getClass().getMethod("getPlayerId").invoke(parse.invoke(null, value)));
+            Object parsed = parse.invoke(null, value);
+            equal("synthetic-player", player.getClass().getMethod("getPlayerId").invoke(parsed));
+            equal(null, player.getClass().getMethod("getIconImageUri").invoke(parsed));
+            equal(null, player.getClass().getMethod("getIconImageUrl").invoke(parsed));
+        }
+        for (String field : new String[]{"playerId", "displayName"}) {
+            for (Object invalid : new Object[]{JSONObject.NULL, " ", 42}) {
+                try {
+                    parse.invoke(null, new JSONObject(minimal.toString()).put(field, invalid));
+                    throw new AssertionError("Accepted malformed " + field);
+                } catch (java.lang.reflect.InvocationTargetException error) {
+                    equal(true, error.getCause() instanceof IllegalArgumentException);
+                }
+            }
         }
 
         Object lifecycle = lifecycle("STARTED");
@@ -66,16 +79,55 @@ public final class TestGamesPlayers {
         call(service, 13006, null, true).expect(1, 0);
         call(service, 13006, "different-player", false).expect(1, 0);
 
+        call(service, 6001, null, true).expect(1, 0);
+        call(service, 5016, "", null).expect(1, 3);
+        call(service, 7002, "", null).expect(1, 3);
         setState(lifecycle, "CREATED");
         call(service, 13006, null, false).expect(0, 1);
         setState(lifecycle, "DESTROYED");
         call(service, 13006, null, false).expect(14, 0);
+        call(service, 6001, null, false).expect(14, 0);
+        call(service, 7002, "synthetic", null).expect(14, 3);
         call(service(lifecycle("DESTROYED"), player), 13006, null, true).expect(14, 0);
         Capture disconnected = new Capture();
         disconnected.disconnect = true;
         call(service(lifecycle("STARTED"), player), 13006, null, false, disconnected);
         equal(1, disconnected.calls);
+        Class<?> pages = Class.forName("org.microg.gms.games.achievements.AchievementResponseKtKt");
+        for (String method : new String[]{"toPlayerAchievementListResponse", "toAllAchievementListResponse"}) {
+            JSONObject page = new JSONObject().put("nextPageToken", JSONObject.NULL);
+            Object last = pages.getMethod(method, JSONObject.class).invoke(null, page);
+            equal(null, last.getClass().getMethod("getNextPageToken").invoke(last));
+        }
+        scoreRows(service);
         fetchRequests();
+    }
+
+    private static void scoreRows(IBinder service) throws Exception {
+        JSONObject json = new JSONObject().put("beatenScoreTimeSpans", new org.json.JSONArray().put("DAILY"))
+                .put("unbeatenScores", new org.json.JSONArray().put(new JSONObject().put("timeSpan", "WEEKLY")
+                        .put("score", "1234").put("formattedScore", "1,234").put("scoreTag", "previous")));
+        Object response = Class.forName("org.microg.gms.games.leaderboards.LeaderboardResponseKtKt")
+                .getMethod("toSubmitLeaderboardScoreResponse", JSONObject.class).invoke(null, json);
+        Method build = service.getClass().getDeclaredMethod("scoreSubmissionData", String.class, long.class,
+                String.class, response.getClass(), int.class);
+        build.setAccessible(true);
+        try (java.io.Closeable data = (java.io.Closeable) build.invoke(service, "board", 100L, "today", response, 0)) {
+            Class<?> holder = data.getClass();
+            equal(3, holder.getMethod("getCount").invoke(data));
+            Method number = holder.getMethod("getLong", String.class, int.class, int.class);
+            Method string = holder.getMethod("getString", String.class, int.class, int.class);
+            for (int i = 0; i < 3; i++) {
+                equal((long) i, number.invoke(data, "timeSpan", i, 0));
+                equal(i == 2 ? 0L : 1L, number.invoke(data, "hasResult", i, 0));
+                equal(i == 0 ? 1L : 0L, number.invoke(data, "newBest", i, 0));
+            }
+            equal(100L, number.invoke(data, "rawScore", 0, 0));
+            equal("100", string.invoke(data, "formattedScore", 0, 0));
+            equal("today", string.invoke(data, "scoreTag", 0, 0));
+            equal(1234L, number.invoke(data, "rawScore", 1, 0));
+            equal("previous", string.invoke(data, "scoreTag", 1, 0));
+        }
     }
 
     private static void fetchRequests() throws Exception {
@@ -84,6 +136,7 @@ public final class TestGamesPlayers {
         Class<?> delivery = Class.forName("com.android.volley.ResponseDelivery");
         Class<?> queueClass = Class.forName("com.android.volley.RequestQueue");
         AtomicInteger requests = new AtomicInteger();
+        String achievements = "https://games.googleapis.com/games/v1/players/me/achievements";
         Object noCache = Proxy.newProxyInstance(cache.getClassLoader(), new Class<?>[]{cache}, (p, method, args) -> {
             if (!method.getName().equals("initialize")) throw new AssertionError("Player request accessed the shared disk cache");
             return null;
@@ -91,7 +144,8 @@ public final class TestGamesPlayers {
         Object fakeNetwork = Proxy.newProxyInstance(network.getClassLoader(), new Class<?>[]{network}, (p, method, args) -> {
             Object request = args[0];
             equal(false, request.getClass().getMethod("shouldCache").invoke(request));
-            equal("https://www.googleapis.com/games/v1/players/synthetic%2Fplayer%3Fquery", request.getClass().getMethod("getUrl").invoke(request));
+            equal(requests.get() < 2 ? "https://www.googleapis.com/games/v1/players/synthetic%2Fplayer%3Fquery" : achievements,
+                    request.getClass().getMethod("getUrl").invoke(request));
             Method headers = request.getClass().getMethod("getHeaders");
             headers.setAccessible(true);
             equal("OAuth token-" + requests.incrementAndGet(), ((java.util.Map<?, ?>) headers.invoke(request)).get("Authorization"));
@@ -106,9 +160,11 @@ public final class TestGamesPlayers {
         Class<?> continuation = Class.forName("kotlin.coroutines.Continuation");
         Method fetch = Class.forName("org.microg.gms.games.ExtensionsKt")
                 .getMethod("fetchPlayer", Context.class, String.class, String.class, queueClass, continuation);
+        Method games = Class.forName("org.microg.gms.games.ExtensionsKt").getMethod("requestGamesInfo", Context.class,
+                int.class, String.class, String.class, java.util.HashMap.class, JSONObject.class, queueClass, continuation);
         queueClass.getMethod("start").invoke(queue);
         try {
-            for (int i = 1; i <= 2; i++) {
+            for (int i = 1; i <= 4; i++) {
                 CountDownLatch done = new CountDownLatch(1);
                 Object[] result = new Object[1];
                 Object completion = Proxy.newProxyInstance(continuation.getClassLoader(), new Class<?>[]{continuation}, (p, method, args) -> {
@@ -117,12 +173,14 @@ public final class TestGamesPlayers {
                     done.countDown();
                     return null;
                 });
-                Object immediate = fetch.invoke(null, new ContextWrapper(null), "token-" + i, "synthetic/player?query", queue, completion);
+                Object immediate = i <= 2
+                        ? fetch.invoke(null, new ContextWrapper(null), "token-" + i, "synthetic/player?query", queue, completion)
+                        : games.invoke(null, new ContextWrapper(null), 0, "token-" + i, achievements, null, null, queue, completion);
                 if (immediate instanceof JSONObject) result[0] = immediate;
                 else equal(true, done.await(10, TimeUnit.SECONDS));
                 equal("synthetic", ((JSONObject) result[0]).getString("playerId"));
             }
-            equal(2, requests.get());
+            equal(4, requests.get());
         } finally {
             queueClass.getMethod("stop").invoke(queue);
         }
@@ -172,7 +230,16 @@ public final class TestGamesPlayers {
         try {
             data.writeInterfaceToken("com.google.android.gms.games.internal.IGamesService");
             data.writeStrongBinder(result);
-            data.writeString(id);
+            if (transaction == 6001) {
+                result.callbackCode = 5002;
+            } else {
+                data.writeString(id);
+                if (transaction == 5016 || transaction == 7002) {
+                    result.callbackCode = 5006;
+                    data.writeLong(123L);
+                    if (transaction == 7002) data.writeString(null);
+                }
+            }
             if (force != null) data.writeInt(force ? 1 : 0);
             equal(true, service.transact(transaction, data, reply, 0));
             reply.readException();
@@ -186,7 +253,7 @@ public final class TestGamesPlayers {
 
     private static final class Capture extends Binder {
         final CountDownLatch done = new CountDownLatch(1);
-        volatile int status = -1, rows = -1, calls;
+        volatile int status = -1, rows = -1, calls, callbackCode = 5007;
         boolean disconnect;
 
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
@@ -196,7 +263,7 @@ public final class TestGamesPlayers {
                 throw new RemoteException("Synthetic disconnected client");
             }
             try {
-                equal(5007, code);
+                equal(callbackCode, code);
                 data.enforceInterface("com.google.android.gms.games.internal.IGamesCallbacks");
                 equal(1, data.readInt());
                 Class<?> holder = Class.forName("com.google.android.gms.common.data.DataHolder");

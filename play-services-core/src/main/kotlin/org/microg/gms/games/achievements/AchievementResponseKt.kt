@@ -120,7 +120,7 @@ fun JSONObject.toAllAchievementListResponse(): AchievementDefinitionsListRespons
             achievements.add(achievementDefinition)
         }
     }
-    return AchievementDefinitionsListResponse(achievements, optString("kind"), optString("nextPageToken"))
+    return AchievementDefinitionsListResponse(achievements, optString("kind"), opt("nextPageToken") as? String)
 }
 
 fun JSONObject.toPlayerAchievementListResponse(): AchievementDefinitionsListResponse<PlayerAchievement> {
@@ -141,7 +141,7 @@ fun JSONObject.toPlayerAchievementListResponse(): AchievementDefinitionsListResp
             achievements.add(playerAchievement)
         }
     }
-    return AchievementDefinitionsListResponse(achievements, optString("kind"), optString("nextPageToken"))
+    return AchievementDefinitionsListResponse(achievements, optString("kind"), opt("nextPageToken") as? String)
 }
 
 fun getAchievementType(type: String): Int {

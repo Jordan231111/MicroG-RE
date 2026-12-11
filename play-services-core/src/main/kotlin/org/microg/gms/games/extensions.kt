@@ -144,16 +144,18 @@ fun PlayerEntity.toContentValues(): ContentValues = contentValuesOf(
     PlayerColumns.friendsListVisibility to currentPlayerInfo?.friendsListVisibilityStatus
 )
 
+private fun JSONObject.playerString(key: String) = (opt(key) as? String)?.takeIf { it.isNotBlank() }
+
 fun JSONObject.toPlayer() = PlayerEntity(
-    getString("playerId"),
-    getString("displayName"),
-    optString("avatarImageUrl").takeIf { it.isNotBlank() }?.toUri(),
-    optString("avatarImageUrl").takeIf { it.isNotBlank() }?.toUri(),
+    requireNotNull(playerString("playerId")) { "Missing player ID" },
+    requireNotNull(playerString("displayName")) { "Missing player display name" },
+    playerString("avatarImageUrl")?.toUri(),
+    playerString("avatarImageUrl")?.toUri(),
     System.currentTimeMillis(),
     0, 0,
-    optString("avatarImageUrl").takeIf { it.isNotBlank() },
-    optString("avatarImageUrl").takeIf { it.isNotBlank() },
-    optString("title"),
+    playerString("avatarImageUrl"),
+    playerString("avatarImageUrl"),
+    playerString("title"),
     null,
     optJSONObject("experienceInfo")?.let {
         PlayerLevelInfo(
@@ -170,10 +172,10 @@ fun JSONObject.toPlayer() = PlayerEntity(
     optJSONObject("profileSettings")?.optBoolean("profileVisible") ?: false,
     false,
     null, null,
-    optString("bannerUrlLandscape").takeIf { it.isNotBlank() }?.toUri(),
-    optString("bannerUrlLandscape").takeIf { it.isNotBlank() },
-    optString("bannerUrlPortrait").takeIf { it.isNotBlank() }?.toUri(),
-    optString("bannerUrlPortrait").takeIf { it.isNotBlank() },
+    playerString("bannerUrlLandscape")?.toUri(),
+    playerString("bannerUrlLandscape"),
+    playerString("bannerUrlPortrait")?.toUri(),
+    playerString("bannerUrlPortrait"),
     0, null,
     optJSONObject("profileSettings")?.optString("friendsListVisibility")?.takeIf { it.isNotBlank() }?.let {
         CurrentPlayerInfoEntity(
@@ -197,7 +199,7 @@ suspend fun requestGamesInfo(
     params: HashMap<String, String>?,
     requestBody: JSONObject? = null,
     queue: RequestQueue = singleInstanceOf { Volley.newRequestQueue(context.applicationContext) }
-): JSONObject = suspendCoroutine { continuation ->
+): JSONObject = suspendCancellableCoroutine { continuation ->
     val uriBuilder = Uri.parse(url).buildUpon().apply {
         if (!params.isNullOrEmpty()) {
             for (key in params.keys) {
@@ -205,15 +207,15 @@ suspend fun requestGamesInfo(
             }
         }
     }
-    queue.add(object : JsonObjectRequest(method, uriBuilder.build().toString(), requestBody, {
-        continuation.resume(it)
-    }, {
-        continuation.resumeWithException(RuntimeException(it))
-    }) {
-        override fun getHeaders(): Map<String, String> = hashMapOf<String, String>().apply {
-            put("Authorization", "OAuth $oauthToken")
-        }
-    })
+    val request = object : JsonObjectRequest(method, uriBuilder.build().toString(), requestBody,
+        { if (continuation.isActive) continuation.resume(it) },
+        { if (continuation.isActive) continuation.resumeWithException(it) }) {
+        override fun getHeaders(): Map<String, String> = mapOf("Authorization" to "OAuth $oauthToken")
+    }
+    // The same URL yields different profiles, achievements and scores for each game and account.
+    request.setShouldCache(false)
+    continuation.invokeOnCancellation { request.cancel() }
+    queue.add(request)
 }
 
 suspend fun registerForGames(context: Context, account: Account) {
@@ -272,7 +274,7 @@ suspend fun performGamesSignIn(
         authResponse = withContext(Dispatchers.IO) { authManager.requestAuthWithBackgroundResolution(true) }
     }
     if (authResponse.auth == null) return false
-    if (authResponse.issueAdvice != "stored" || GamesConfigurationService.getPlayer(context, account) == null) {
+    if (authResponse.issueAdvice != "stored" || GamesConfigurationService.getPlayer(context, account, packageName) == null) {
         val result = try {
             fetchSelfPlayer(context, authResponse.auth, queue)
         } catch (e: Exception) {
@@ -315,7 +317,8 @@ suspend fun performGamesSignIn(
         if (defaultAccount == null) {
             GamesConfigurationService.setDefaultAccount(context, GAMES_PACKAGE_NAME, account)
         }
-        GamesConfigurationService.setPlayer(context, account, result.toString())
+        result.toPlayer() // Validate before persisting a response used on later connections.
+        GamesConfigurationService.setPlayer(context, account, result.toString(), packageName)
     }
     return true
 }
@@ -331,23 +334,10 @@ internal suspend fun fetchPlayer(
     authToken: String,
     playerId: String,
     queue: RequestQueue = singleInstanceOf { Volley.newRequestQueue(context.applicationContext) }
-) = suspendCancellableCoroutine<JSONObject> { continuation ->
-    val request = object : JsonObjectRequest(
-        "https://www.googleapis.com/games/v1/players/${Uri.encode(playerId)}",
-        { if (continuation.isActive) continuation.resume(it) },
-        { if (continuation.isActive) continuation.resumeWithException(it) }) {
-        override fun getHeaders(): MutableMap<String, String> {
-            return mutableMapOf(
-                "Authorization" to "OAuth $authToken"
-            )
-        }
-    }
-    // Volley caches GETs by URL alone. Player responses also depend on the OAuth
-    // account and game; keep them in the existing account/connection caches only.
-    request.setShouldCache(false)
-    continuation.invokeOnCancellation { request.cancel() }
-    queue.add(request)
-}
+) = requestGamesInfo(
+    context, Request.Method.GET, authToken,
+    "https://www.googleapis.com/games/v1/players/${Uri.encode(playerId)}", null, queue = queue
+)
 
 suspend fun requestGameToken(
     context: Context,

@@ -65,7 +65,7 @@ class GamesConfigurationService : Service() {
 
                     MSG_GET_PLAYER -> {
                         val account = msg.data?.getParcelable<Account>(MSG_DATA_ACCOUNT)
-                        val player = if (account != null) getPlayer(account) else null
+                        val player = if (account != null) getPlayer(account, msg.data.getString(MSG_DATA_PACKAGE_NAME, GAMES_PACKAGE_NAME)) else null
                         bundleOf(
                             MSG_DATA_ACCOUNT to account,
                             MSG_DATA_PLAYER to player
@@ -75,7 +75,7 @@ class GamesConfigurationService : Service() {
                     MSG_SET_PLAYER -> {
                         val account = msg.data?.getParcelable<Account>(MSG_DATA_ACCOUNT)
                         val player = msg.data?.getString(MSG_DATA_PLAYER)
-                        if (account != null) setPlayer(account, player)
+                        if (account != null) setPlayer(account, player, msg.data.getString(MSG_DATA_PACKAGE_NAME, GAMES_PACKAGE_NAME))
                         bundleOf(
                             MSG_DATA_ACCOUNT to account,
                             MSG_DATA_PLAYER to player
@@ -139,18 +139,18 @@ class GamesConfigurationService : Service() {
         return getPackageNameSuffix(packageName) + ":" + account.name
     }
 
-    private fun getPlayer(account: Account): String? {
-        val player = preferences.getString(PREF_PLAYER_PREFIX + getPackageAndAccountSuffix(GAMES_PACKAGE_NAME, account), null)
-        if (player.isNullOrBlank()) return null
-        return player
-    }
+    private fun getPlayer(account: Account, packageName: String): String? =
+        preferences.getString(PREF_PLAYER_PREFIX + getPackageAndAccountSuffix(packageName, account), null)
+            ?.takeIf { it.isNotBlank() }
 
-    private fun setPlayer(account: Account, player: String?) {
-        val editor: SharedPreferences.Editor = preferences.edit()
+    private fun setPlayer(account: Account, player: String?, packageName: String) {
+        val editor = preferences.edit()
         if (player.isNullOrBlank()) {
-            editor.remove(PREF_PLAYER_PREFIX + getPackageAndAccountSuffix(GAMES_PACKAGE_NAME, account))
+            // Deleting the Play Games profile also clears every game-specific copy.
+            preferences.all.keys.filter { it.startsWith(PREF_PLAYER_PREFIX) && it.endsWith(":${account.name}") }
+                .forEach { editor.remove(it) }
         } else {
-            editor.putString(PREF_PLAYER_PREFIX + getPackageAndAccountSuffix(GAMES_PACKAGE_NAME, account), player)
+            editor.putString(PREF_PLAYER_PREFIX + getPackageAndAccountSuffix(packageName, account), player)
         }
         editor.apply()
     }
@@ -218,19 +218,21 @@ class GamesConfigurationService : Service() {
             })
         }
 
-        suspend fun getPlayer(context: Context, account: Account): String? {
+        suspend fun getPlayer(context: Context, account: Account, packageName: String = GAMES_PACKAGE_NAME): String? {
             return singleRequest(context, Message.obtain().apply {
                 what = MSG_GET_PLAYER
                 data = bundleOf(
+                    MSG_DATA_PACKAGE_NAME to packageName,
                     MSG_DATA_ACCOUNT to account
                 )
             }).data?.getString(MSG_DATA_PLAYER)
         }
 
-        suspend fun setPlayer(context: Context, account: Account, player: String?) {
+        suspend fun setPlayer(context: Context, account: Account, player: String?, packageName: String = GAMES_PACKAGE_NAME) {
             singleRequest(context, Message.obtain().apply {
                 what = MSG_SET_PLAYER
                 data = bundleOf(
+                    MSG_DATA_PACKAGE_NAME to packageName,
                     MSG_DATA_ACCOUNT to account,
                     MSG_DATA_PLAYER to player
                 )
