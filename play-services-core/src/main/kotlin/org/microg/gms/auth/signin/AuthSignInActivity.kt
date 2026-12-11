@@ -238,7 +238,7 @@ class AuthSignInActivity : AppCompatActivity() {
             val accountManager = getSystemService<AccountManager>() ?: return finish()
             val accounts = accountManager.getAccountsByType(DEFAULT_ACCOUNT_TYPE)
             if (accounts.isNotEmpty()) {
-                openAccountPicker(config?.packageName!!)
+                initView(config?.packageName ?: return finishResult(CommonStatusCodes.DEVELOPER_ERROR))
             } else {
                 finishResult(CommonStatusCodes.CANCELED, "No account and creation cancelled")
             }

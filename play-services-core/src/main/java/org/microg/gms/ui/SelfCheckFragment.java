@@ -89,7 +89,11 @@ public class SelfCheckFragment extends AbstractSelfCheckFragment {
                         // Some Android 14 implementations throw from this public status API.
                         Log.w("SelfCheckCredentials", "Could not read credential provider status", failure);
                     }
-                    Intent settings = new Intent(Settings.ACTION_CREDENTIAL_PROVIDER, Uri.fromParts("package", context.getPackageName(), null));
+                    Intent providerSettings = SDK_INT >= 35
+                            ? new Intent(Settings.ACTION_CREDENTIAL_PROVIDER, Uri.fromParts("package", context.getPackageName(), null))
+                            : null;
+                    Intent settings = providerSettings != null && providerSettings.resolveActivity(context.getPackageManager()) != null
+                            ? providerSettings : new Intent(Settings.ACTION_SYNC_SETTINGS);
                     boolean canOpenSettings = status != Result.Positive && settings.resolveActivity(context.getPackageManager()) != null;
                     collector.addResult(context.getString(com.google.android.gms.R.string.morphe_sign_in_with_google_microg_label),
                             status,

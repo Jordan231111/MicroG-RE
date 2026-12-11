@@ -160,10 +160,10 @@ class AuthSignInServiceImpl(
                                 }
                             })
                         }
-                        authManager.invalidateAuthToken(token)
-                        authManager.isPermitted = false
                     }
-                    SignInConfigurationService.setAuthInfo(context, packageName, account, options?.toJson())
+                    performSignOut(context, packageName, options, account)
+                    AccountUtils.get(context).removeSelectedAccount(packageName)
+                    SignInConfigurationService.setAuthInfo(context, packageName, null, null)
                     runCatching { callbacks.onRevokeAccess(Status.SUCCESS) }
                 } catch (e: Exception) {
                     Log.w(TAG, e)

@@ -157,7 +157,7 @@ class AuthorizationServiceImpl(val context: Context, val packageName: String, ov
     }
 
     private suspend fun buildPendingIntentResult(request: AuthorizationRequest?): AuthorizationResult {
-        val defaultAccountName = SignInConfigurationService.getDefaultAccount(context, packageName)?.name
+        val accountName = request?.account?.name ?: SignInConfigurationService.getDefaultAccount(context, packageName)?.name
         val options = GoogleSignInOptions.Builder().apply {
             request?.requestedScopes?.forEach { requestScopes(it) }
             val clientId = request?.serverClientId
@@ -167,7 +167,7 @@ class AuthorizationServiceImpl(val context: Context, val packageName: String, ov
             if (request?.serverAuthCodeRequested == true && clientId != null) {
                 requestServerAuthCode(clientId, request.forceCodeForRefreshToken)
             }
-            defaultAccountName?.let { setAccountName(it) }
+            accountName?.takeUnless { it == AuthConstants.DEFAULT_ACCOUNT }?.let { setAccountName(it) }
         }.build()
         val intent = Intent(context, AuthSignInActivity::class.java).apply {
             `package` = Constants.GMS_PACKAGE_NAME
