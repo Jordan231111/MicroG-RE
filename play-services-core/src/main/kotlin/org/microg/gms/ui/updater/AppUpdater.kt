@@ -1,5 +1,7 @@
 /*
  * Copyright (C) 2026 Morphe.
+ * https://github.com/MorpheApp/MicroG-RE/pull/230
+ * https://github.com/MorpheApp/MicroG-RE/pull/373
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,15 +19,18 @@
 package org.microg.gms.ui.updater
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
+import android.app.Dialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -34,7 +39,6 @@ import android.os.Process
 import android.provider.Settings
 import android.text.method.LinkMovementMethod
 import android.util.Log
-import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -42,12 +46,22 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.core.text.HtmlCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.google.android.gms.BuildConfig
 import com.google.android.gms.R
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import org.microg.gms.common.PackageUtils
+import org.microg.gms.settings.GmsFileProvider
+import org.microg.gms.settings.SettingsContract
+import org.microg.gms.settings.SettingsContract.App
+import org.microg.gms.settings.SettingsContract.Updater
 import org.microg.gms.ui.MainSettingsActivity
 import org.microg.gms.ui.updater.AppUpdater.UPDATE_COOLDOWN_MS
 import java.io.File
@@ -57,7 +71,7 @@ import java.net.URL
 import java.util.zip.ZipFile
 
 /**
- * In-app updater for MicroG-RE.
+ * In-app updater for MicroG RE.
  *
  * Checks GitHub for the latest release, prompts the user on launch (or via a notification
  * when running in the background), and can download and install the new APK through the
@@ -68,12 +82,16 @@ object AppUpdater {
     /** Intent extra used by the update notification to force the update prompt. */
     const val EXTRA_CHECK_UPDATE = "extra_check_update"
 
-    private const val RELEASES_URL = "https://api.github.com/repos/Jordan231111/MicroG-RE/releases"
-    private const val UPDATE_URL = "$RELEASES_URL/latest"
-    private const val PREFS_NAME = "org.microg.gms_updater"
-    private const val PREFS_IGNORED_VERSION = "ignored_version"
-    private const val PREFS_LAST_CHECK = "last_check"
-    private const val PREFS_NOTIF_ASKED = "notif_permission_asked"
+    /**
+     * Latest release of a branch, written by the release workflow: stable releases on main,
+     * pre-releases on dev. A raw file is used instead of the GitHub API, which has a low rate
+     * limit for requests without a login.
+     */
+    private const val REPOSITORY = "Jordan231111/MicroG-RE"
+    private const val RELEASES_URL = "https://github.com/$REPOSITORY/releases"
+    private const val RELEASE_JSON_URL = "https://raw.githubusercontent.com/$REPOSITORY/%s/app-release.json"
+    private const val STABLE_BRANCH = "main"
+    private const val PRERELEASE_BRANCH = "dev"
 
     private var pendingAction: ((Activity) -> Unit)? = null
     private var isLifecycleRegistered = false
@@ -81,8 +99,6 @@ object AppUpdater {
     private var isUpdateDialogShowing = false
     private var isDownloadInProgress = false
 
-    /** Settings switch key (default SharedPreferences): include pre-release / dev builds. */
-    const val PREFS_INCLUDE_PRERELEASE = "pref_include_prerelease"
     private const val NOTIFICATION_CHANNEL = "updates"
     private const val NOTIFICATION_ID = 0x5555
     private const val REQUEST_NOTIFICATION_PERMISSION = 0x5556
@@ -97,7 +113,6 @@ object AppUpdater {
     private const val UPDATE_COOLDOWN_MS = 24 * 60 * 60 * 1000L
 
     class UpdateInfo {
-        var tagName: String = ""
         var version: String = ""
         var releaseNotes: String? = null
         var assetName: String = ""
@@ -121,7 +136,7 @@ object AppUpdater {
             check(activity, force = true)
             return
         }
-        if (System.currentTimeMillis() - prefs(activity).getLong(PREFS_LAST_CHECK, 0) < UPDATE_COOLDOWN_MS) {
+        if (System.currentTimeMillis() - readUpdater(activity, Updater.LAST_CHECK, default = 0L) { it.getLong(0) } < UPDATE_COOLDOWN_MS) {
             return
         }
         check(activity, force = false)
@@ -141,36 +156,34 @@ object AppUpdater {
             return
         }
         if (!ensureInstallPermission(activity) { runUpdateFlow(it, update) }) return
-        ensureUpdateNotificationPermission(activity)
+        // No notification prompt here: settings already asks on launch, and a dialog opened
+        // now would collide with the download sheet.
 
         isDownloadInProgress = true
         var isCancelled = false
         var activeConnection: HttpURLConnection? = null
 
-        val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            val padding = (16 * activity.resources.displayMetrics.density).toInt()
-            setPadding(padding, padding, padding, padding)
+        val dialog = DownloadProgressDialog(
+            activity,
+            R.string.update_downloading_title,
+            "MicroG RE v${update.version}",
+            update.assetSize
+        ) {
+            isCancelled = true
+            isDownloadInProgress = false
+            disconnectInBackground(activeConnection)
         }
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.update_downloading_title)
-            .setCancelable(false)
-            .setView(progress)
-            .setNegativeButton(android.R.string.cancel) { _, _ ->
-                isCancelled = true
-                isDownloadInProgress = false
-                Thread {
-                    try { activeConnection?.disconnect() } catch (_: Exception) {}
-                }.start()
-            }
-            .create()
         dialog.show()
 
         Thread {
-            val file = downloadUrlCancellable(url, File(activity.cacheDir, "$DOWNLOAD_DIR/$DOWNLOAD_FILE"), { isCancelled }) { conn ->
-                activeConnection = conn
-            }
-            runOnUiThread(activity) {
+            val file = downloadUrlCancellable(
+                url,
+                File(activity.cacheDir, "$DOWNLOAD_DIR/$DOWNLOAD_FILE"),
+                { isCancelled },
+                { conn -> activeConnection = conn },
+                dialog::onProgress
+            )
+            runOnUiThread {
                 dialog.dismiss()
                 isDownloadInProgress = false
                 if (isCancelled) return@runOnUiThread
@@ -189,43 +202,24 @@ object AppUpdater {
     @JvmStatic
     fun downloadAndInstallNoIconVariant(activity: Activity) {
         if (!ensureInstallPermission(activity) { downloadAndInstallNoIconVariant(it) }) return
-        ensureUpdateNotificationPermission(activity)
+        // No notification prompt here: settings already asks on launch, and a dialog opened
+        // now would collide with the download sheet.
 
         isDownloadInProgress = true
         var isCancelled = false
         var activeConnection: HttpURLConnection? = null
 
-        val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            val padding = (16 * activity.resources.displayMetrics.density).toInt()
-            setPadding(padding, padding, padding, padding)
+        val dialog = DownloadProgressDialog(activity, R.string.hide_launcher_icon_updating_title, null, 0L) {
+            isCancelled = true
+            isDownloadInProgress = false
+            disconnectInBackground(activeConnection)
         }
-
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.hide_launcher_icon_updating_title)
-            .setView(progress)
-            .setCancelable(false)
-            .setNegativeButton(android.R.string.cancel) { _, _ ->
-                isCancelled = true
-                isDownloadInProgress = false
-                Thread {
-                    try { activeConnection?.disconnect() } catch (_: Exception) {}
-                }.start()
-            }
-            .setOnCancelListener {
-                isCancelled = true
-                isDownloadInProgress = false
-                Thread {
-                    try { activeConnection?.disconnect() } catch (_: Exception) {}
-                }.start()
-            }
-            .create()
         dialog.show()
 
         Thread {
             val candidateUrls = mutableListOf<String>()
 
-            // 1. Query GitHub API for release assets
+            // 1. Release assets from the latest release file
             val update = fetchLatestUpdate(
                 noiconVariant = true,
                 includePrerelease = includePrerelease(activity),
@@ -242,12 +236,12 @@ object AppUpdater {
 
             // 2. Direct GitHub release asset URL fallback
             val cleanVersion = BuildConfig.VERSION_NAME.trim().removePrefix("v").removePrefix("V")
-            val tag = "v$cleanVersion"
+            val tag = cleanVersion
             val isArm64 = Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
             val assetFileName = if (isArm64) "microg-$cleanVersion-noicon-arm64-v8a.apk" else "microg-$cleanVersion-noicon.apk"
 
-            val directUrlTag = "https://github.com/Jordan231111/MicroG-RE/releases/download/$tag/$assetFileName"
-            val directUrlLatest = "https://github.com/Jordan231111/MicroG-RE/releases/latest/download/$assetFileName"
+            val directUrlTag = "$RELEASES_URL/download/$tag/$assetFileName"
+            val directUrlLatest = "$RELEASES_URL/latest/download/$assetFileName"
 
             if (!candidateUrls.contains(directUrlTag)) candidateUrls.add(directUrlTag)
             if (!candidateUrls.contains(directUrlLatest)) candidateUrls.add(directUrlLatest)
@@ -258,16 +252,16 @@ object AppUpdater {
             for (url in candidateUrls) {
                 if (isCancelled) break
                 Log.i(TAG, "Attempting to download no-icon variant from: $url")
-                val file = downloadUrlCancellable(url, targetFile, { isCancelled }) { conn ->
-                    activeConnection = conn
-                }
+                val file = downloadUrlCancellable(
+                    url, targetFile, { isCancelled }, { conn -> activeConnection = conn }, dialog::onProgress
+                )
                 if (file != null && file.length() > 0L) {
                     downloadedFile = file
                     break
                 }
             }
 
-            runOnUiThread(activity) {
+            runOnUiThread {
                 dialog.dismiss()
                 isDownloadInProgress = false
                 if (isCancelled) return@runOnUiThread
@@ -321,8 +315,33 @@ object AppUpdater {
 
     /** True when [update] is newer than the installed version. */
     @JvmStatic
-    fun isNewerThanInstalled(update: UpdateInfo): Boolean {
-        return compareVersions(update.version, BuildConfig.VERSION_NAME) > 0
+    fun isNewerThanInstalled(update: UpdateInfo): Boolean = isNewerThanInstalled(update.version)
+
+    @JvmStatic
+    fun isNewerThanInstalled(version: String): Boolean {
+        return compareVersions(version, BuildConfig.VERSION_NAME) > 0
+    }
+
+    /**
+     * Keeps what a check of the [includePrerelease] channel came back with: the latest release,
+     * or nothing after a failed check. The About page shows it as soon as it opens, the way
+     * Morphe shows the last check it ran, and only then checks again.
+     */
+    @JvmStatic
+    fun rememberLatest(context: Context, update: UpdateInfo?, includePrerelease: Boolean) {
+        writeUpdater(context) {
+            put(Updater.LATEST_SEEN, update?.version)
+            put(Updater.LATEST_SEEN_PRERELEASE, includePrerelease)
+        }
+    }
+
+    /** The latest release the last check of the chosen channel found, or null before one or after a failed one. */
+    @JvmStatic
+    fun lastSeenLatest(context: Context): String? {
+        val (version, prerelease) = readUpdater(context, Updater.LATEST_SEEN, Updater.LATEST_SEEN_PRERELEASE, default = null to false) {
+            it.getString(0) to (it.getInt(1) != 0)
+        }
+        return version.takeIf { prerelease == includePrerelease(context) }
     }
 
     // -----------------------------------------------------------------------------------
@@ -331,14 +350,15 @@ object AppUpdater {
 
     private fun check(activity: Activity, force: Boolean, manual: Boolean = false) {
         if (!force) {
-            prefs(activity).edit().putLong(PREFS_LAST_CHECK, System.currentTimeMillis()).apply()
+            writeUpdater(activity) { put(Updater.LAST_CHECK, System.currentTimeMillis()) }
         }
         Thread {
             val update = fetchLatestUpdate(
                 activity.resources.getBoolean(R.bool.hide_launcher_icon_available),
                 includePrerelease(activity)
             )
-            runOnUiThread(activity) {
+            rememberLatest(activity, update, includePrerelease(activity))
+            runOnUiThread {
                 if (update == null) {
                     if (manual) toast(activity, R.string.update_check_failed)
                     return@runOnUiThread
@@ -348,7 +368,7 @@ object AppUpdater {
                     return@runOnUiThread
                 }
                 if (!force) {
-                    val ignored = prefs(activity).getString(PREFS_IGNORED_VERSION, null)
+                    val ignored = ignoredVersion(activity)
                     if (ignored != null && compareVersions(update.version, ignored) <= 0) {
                         return@runOnUiThread
                     }
@@ -358,96 +378,66 @@ object AppUpdater {
         }.start()
     }
 
-    /**
-     * Keeps the action buttons inside the dialog.
-     *
-     * The dialog is a floating window with a capped height, and whatever does not fit is clipped
-     * at the bottom - exactly where the buttons sit. Everything else in the layout has a fixed
-     * height, so the release notes are the one part that has to give: give them whatever room is
-     * left over once the rest is laid out and let them scroll inside it. Without this a long
-     * changelog silently hides the last action.
-     */
-    private fun capReleaseNotes(
-        activity: Activity,
-        root: android.view.View,
-        scroll: android.widget.ScrollView,
-        notes: android.widget.TextView,
-    ) {
-        val available = root.height
-        if (available <= 0 || root.width <= 0) return
-        val density = activity.resources.displayMetrics.density
-        val wanted = notes.height
-
-        // Measure the dialog again without the notes to learn how much room the rest of it needs.
-        scroll.layoutParams = scroll.layoutParams.apply { height = 0 }
-        root.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(root.width, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
-        )
-        val rest = root.measuredHeight
-        val allowed = (available - rest)
-            .coerceIn((48 * density).toInt(), (120 * density).toInt())
-        scroll.layoutParams = scroll.layoutParams.apply { height = minOf(wanted, allowed) }
-        scroll.requestLayout()
-    }
-
+    @SuppressLint("InflateParams")
     private fun showUpdateDialog(activity: Activity, update: UpdateInfo) {
         if (isUpdateDialogShowing || isDownloadInProgress || isAbiWarningShowing) return
         isUpdateDialogShowing = true
+        val sheet = BottomSheetDialog(activity)
         val view = activity.layoutInflater.inflate(R.layout.dialog_update, null)
+        org.microg.tools.ui.AbstractAboutFragment.applyLogoTile(view.findViewById(R.id.update_logo))
+        sheet.setContentView(view)
+        sheet.behavior.skipCollapsed = true
+        sheet.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        sheet.setOnDismissListener { isUpdateDialogShowing = false }
+        dismissWithActivity(activity, sheet)
+
         var current = update
-        val titleView = view.findViewById<android.widget.TextView>(R.id.update_title)
-        val messageView = view.findViewById<android.widget.TextView>(R.id.update_message)
+        val badge = view.findViewById<android.widget.TextView>(R.id.update_prerelease_badge)
+        val versionFrom = view.findViewById<android.widget.TextView>(R.id.update_version_from)
+        val versionTo = view.findViewById<android.widget.TextView>(R.id.update_version_to)
+        val sizeView = view.findViewById<android.widget.TextView>(R.id.update_size)
+        val sizeDivider = view.findViewById<android.view.View>(R.id.update_size_divider)
         val notesView = view.findViewById<android.widget.TextView>(R.id.update_notes)
-        val notesHeader = view.findViewById<android.widget.TextView>(R.id.update_notes_header)
-        val notesScroll = view.findViewById<android.widget.ScrollView>(R.id.update_notes_scroll)
+        val notesHeader = view.findViewById<android.view.View>(R.id.update_notes_header)
+        val notesCard = view.findViewById<android.view.View>(R.id.update_notes_card)
 
         fun refreshDialog(u: UpdateInfo) {
-            titleView.setText(
-                if (u.prerelease) R.string.update_available_prerelease_title
-                else R.string.update_available_title
-            )
-            messageView.text =
-                activity.getString(R.string.update_available_message, u.version, BuildConfig.VERSION_NAME)
-            val notes = u.releaseNotes?.let { renderReleaseNotes(it) }
-            if (!notes.isNullOrBlank()) {
-                notesView.text = HtmlCompat.fromHtml(notes, HtmlCompat.FROM_HTML_MODE_COMPACT)
+            badge.visibility = if (u.prerelease) android.view.View.VISIBLE else android.view.View.GONE
+            versionFrom.text = activity.getString(R.string.update_version_tag, BuildConfig.VERSION_NAME)
+            versionTo.text = activity.getString(R.string.update_version_tag, u.version)
+            val hasSize = u.assetSize > 0
+            sizeView.visibility = if (hasSize) android.view.View.VISIBLE else android.view.View.GONE
+            sizeDivider.visibility = sizeView.visibility
+            if (hasSize) {
+                sizeView.text = activity.getString(
+                    R.string.update_download_size,
+                    android.text.format.Formatter.formatShortFileSize(activity, u.assetSize)
+                )
+            }
+            val notes = u.releaseNotes?.let { renderReleaseNotes(it) }?.takeIf { it.isNotBlank() }
+            val hasNotes = notes != null
+            notesHeader.visibility = if (hasNotes) android.view.View.VISIBLE else android.view.View.GONE
+            notesCard.visibility = notesHeader.visibility
+            if (notes != null) {
+                notesView.text = HtmlCompat.fromHtml(notes, HtmlCompat.FROM_HTML_MODE_COMPACT).trimEnd()
                 notesView.movementMethod = LinkMovementMethod.getInstance()
-                notesView.visibility = android.view.View.VISIBLE
-                notesHeader.visibility = android.view.View.VISIBLE
-                notesScroll.visibility = android.view.View.VISIBLE
-                // Cap the notes area after layout so long changelogs scroll instead of pushing
-                // the action buttons off the bottom of the dialog.
-                notesScroll.layoutParams.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                notesScroll.post { capReleaseNotes(activity, view, notesScroll, notesView) }
-            } else {
-                notesView.visibility = android.view.View.GONE
-                notesHeader.visibility = android.view.View.GONE
-                notesScroll.visibility = android.view.View.GONE
             }
         }
         refreshDialog(current)
 
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setView(view)
-            .setOnDismissListener { isUpdateDialogShowing = false }
-            .create()
-        // The actions are a full width vertical stack in the layout instead of the platform
-        // button bar, so a translation whose labels are longer than the English ones cannot
-        // clip them or leave the left half of the bar empty.
         view.findViewById<com.google.android.material.button.MaterialButton>(R.id.update_action_update)
             .setOnClickListener {
-                dialog.dismiss()
+                sheet.dismiss()
                 runUpdateFlow(activity, current)
             }
         view.findViewById<com.google.android.material.button.MaterialButton>(R.id.update_action_ignore)
             .setOnClickListener {
-                prefs(activity).edit().putString(PREFS_IGNORED_VERSION, current.version).apply()
+                writeUpdater(activity) { put(Updater.IGNORED_VERSION, current.version) }
                 dismissUpdateNotification(activity)
-                dialog.dismiss()
+                sheet.dismiss()
             }
         view.findViewById<com.google.android.material.button.MaterialButton>(R.id.update_action_cancel)
-            .setOnClickListener { dialog.dismiss() }
+            .setOnClickListener { sheet.dismiss() }
 
         // A dev build is always on the dev channel (forced by the version-name match) and
         // cannot be toggled off without a clean install, so only show the switch on stable
@@ -465,11 +455,11 @@ object AppUpdater {
                     activity.resources.getBoolean(R.bool.hide_launcher_icon_available),
                     checked
                 )
-                runOnUiThread(activity) {
+                runOnUiThread {
                     if (candidate == null || !isNewerThanInstalled(candidate)) {
                         // Nothing newer on the newly selected channel. If the user turned the
                         // toggle off, the pre-release offer no longer applies: dismiss it.
-                        if (!checked) dialog.dismiss()
+                        if (!checked) sheet.dismiss()
                         return@runOnUiThread
                     }
                     current = candidate
@@ -477,11 +467,11 @@ object AppUpdater {
                 }
             }.start()
         }
-        dialog.show()
+        sheet.show()
     }
 
     /**
-     * Renders GitHub-style markdown release notes into HTML for the dialog via a real
+     * Renders GitHub-style Markdown release notes into HTML for the dialog via a real
      * CommonMark parser, turning headings, lists, code blocks, emphasis and links into
      * clickable [android.text.style.URLSpan]s through [HtmlCompat]. Instead of the old
      * hand-rolled regex "sanitizer" that mangled bullets and code blocks.
@@ -494,18 +484,25 @@ object AppUpdater {
         val parser = org.commonmark.parser.Parser.builder().build()
         val renderer = org.commonmark.renderer.html.HtmlRenderer.builder().build()
         var html = renderer.render(parser.parse(s))
-        // Bare URLs (not inside markdown links) aren't auto-linked by plain CommonMark,
-        // so wrap the remaining ones that aren't already inside an href attribute.
+        // Bare URLs (not inside Markdown links) aren't auto-linked by plain CommonMark,
+        // so wrap the remaining ones that aren't already a link's href.
+        // GitHub links get short labels ("#371", "7.4.0...7.4.1") like on github.com, so the
+        // generated release notes are not dominated by long wrapped URLs.
         html = html.replace(
-            Regex("""(?<!["=])(https?://[^\s<>"]+)""", RegexOption.IGNORE_CASE),
-            """<a href="$1">$1</a>"""
-        )
+            Regex("""(?<!["=])(https?://[^\s<>"]+)""", RegexOption.IGNORE_CASE)
+        ) { match ->
+            val url = match.groupValues[1]
+            """<a href="$url">${shortGithubLabel(url)}</a>"""
+        }
+        // Headings render as emphasized body text instead of oversized h1/h2 blocks.
+        html = html.replace(Regex("""<h[1-6][^>]*>""", RegexOption.IGNORE_CASE), "<p><b>")
+            .replace(Regex("""</h[1-6]>""", RegexOption.IGNORE_CASE), "</b></p>")
         // Render inline code and code blocks in monospace (Html maps <font face> to a span).
         html = html.replace(
             Regex("""<code[^>]*>""", RegexOption.IGNORE_CASE),
             """<font face="monospace">"""
         ).replace("</code>", "</font>")
-        // Android's Html only draws list bullets in the margin right next to the text with
+        // Android's HTML only draws list bullets in the margin right next to the text with
         // no gap, so turn <li> into explicit "• " text with a line break instead.
         html = html.replace("<li>", "\u2022 ")
             .replace("</li>", "<br>")
@@ -514,6 +511,16 @@ object AppUpdater {
             .replace("<ol>", "")
             .replace("</ol>", "")
         return html
+    }
+
+    private val githubRefLink = Regex("""^https?://github\.com/[^/]+/[^/]+/(?:pull|issues)/(\d+)/?$""", RegexOption.IGNORE_CASE)
+    private val githubCompareLink = Regex("""^https?://github\.com/[^/]+/[^/]+/compare/([^/?#]+)$""", RegexOption.IGNORE_CASE)
+
+    /** "#371" for pull request / issue links, "a...b" for compare links, else the URL itself. */
+    private fun shortGithubLabel(url: String): String {
+        githubRefLink.find(url)?.let { return "#" + it.groupValues[1] }
+        githubCompareLink.find(url)?.let { return it.groupValues[1] }
+        return url
     }
 
     /**
@@ -533,22 +540,21 @@ object AppUpdater {
     private fun showUpToDateDialog(activity: Activity, update: UpdateInfo) {
         if (isUpdateDialogShowing || isDownloadInProgress || isAbiWarningShowing) return
         isUpdateDialogShowing = true
-        val view = activity.layoutInflater.inflate(R.layout.dialog_up_to_date, null)
-        view.findViewById<android.widget.TextView>(R.id.up_to_date_title)
-            .setText(R.string.update_up_to_date_title)
-        view.findViewById<android.widget.TextView>(R.id.up_to_date_message).text =
-            activity.getString(R.string.update_up_to_date_message, update.version)
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setView(view)
+        val builder = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.update_up_to_date_title)
+            .setMessage(activity.getString(R.string.update_up_to_date_message, update.version))
             .setPositiveButton(android.R.string.ok, null)
             .setOnDismissListener { isUpdateDialogShowing = false }
-            .create()
         // Only a stable build can opt into the dev channel; on a dev build the channel is
-        // forced by the version name, so hide the switch to avoid an unchangeable toggle.
+        // forced by the version name, so the switch is left out to avoid an unchangeable toggle.
         if (isDevBuild()) {
-            view.findViewById<android.view.View>(R.id.up_to_date_prerelease_row)
-                .visibility = android.view.View.GONE
+            dismissWithActivity(activity, builder.show())
+            return
         }
+        // The dialog's whole content: no parent to inflate it in
+        @SuppressLint("InflateParams")
+        val view = activity.layoutInflater.inflate(R.layout.dialog_up_to_date, null)
+        val dialog = builder.setView(view).create()
         // Let an up-to-date stable user opt into the dev channel right here: flipping the
         // switch re-checks for pre-release builds and jumps to the update dialog if one is
         // newer. Previously the toggle only existed once an update was already offered.
@@ -563,7 +569,7 @@ object AppUpdater {
                     activity.resources.getBoolean(R.bool.hide_launcher_icon_available),
                     includePrerelease = true
                 )
-                runOnUiThread(activity) {
+                runOnUiThread {
                     // Nothing newer found: leave the dialog as-is, it already states that
                     // the installed version is the latest. On fetch failure the same holds
                     // for the stable line, so stay silent there too.
@@ -574,7 +580,19 @@ object AppUpdater {
                 }
             }.start()
         }
+        dismissWithActivity(activity, dialog)
         dialog.show()
+    }
+
+    /**
+     * Closes [dialog] when [activity] is destroyed, such as on rotation. A dialog that goes away
+     * with its window never calls its dismiss listener, which would leave it marked as showing
+     * and block it from opening again.
+     */
+    private fun dismissWithActivity(activity: Activity, dialog: Dialog) {
+        (activity as? LifecycleOwner)?.lifecycle?.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) dialog.dismiss()
+        })
     }
 
     private fun showErrorDialog(context: Context, message: String) {
@@ -646,7 +664,7 @@ object AppUpdater {
         }
 
         try {
-            val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+            val uri = FileProvider.getUriForFile(context, GmsFileProvider.authority(context), file)
             val intent = Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -663,11 +681,7 @@ object AppUpdater {
         val installedSignatures = getSignatures(pm, context.packageName, null)
         val apkSignatures = getSignatures(pm, null, apkFile.absolutePath)
 
-        if (installedSignatures.isEmpty() || apkSignatures.isEmpty()) {
-            return true
-        }
-
-        return apkSignatures.any { apkSig ->
+        return installedSignatures.isEmpty() || apkSignatures.isEmpty() || apkSignatures.any { apkSig ->
             installedSignatures.any { installedSig ->
                 apkSig.toByteArray().contentEquals(installedSig.toByteArray())
             }
@@ -705,7 +719,8 @@ object AppUpdater {
         initialUrl: String,
         target: File,
         isCancelled: () -> Boolean,
-        onConnectionCreated: (HttpURLConnection) -> Unit
+        onConnectionCreated: (HttpURLConnection) -> Unit,
+        onProgress: ((downloaded: Long, total: Long) -> Unit)? = null
     ): File? {
         var currentUrl = initialUrl
         var redirects = 0
@@ -741,6 +756,10 @@ object AppUpdater {
                 }
 
                 target.parentFile?.mkdirs()
+                // Content-Length via the header: getContentLengthLong() needs API 24.
+                val total = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+                var downloaded = 0L
+                onProgress?.invoke(0L, total)
                 val input = conn.inputStream
                 try {
                     FileOutputStream(target).use { out ->
@@ -753,6 +772,8 @@ object AppUpdater {
                                 return null
                             }
                             out.write(buffer, 0, bytesRead)
+                            downloaded += bytesRead
+                            onProgress?.invoke(downloaded, total)
                         }
                     }
                 } finally {
@@ -761,7 +782,7 @@ object AppUpdater {
                 }
 
                 return if (target.length() > 0L && !isCancelled()) target else null
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 target.delete()
                 return null
             }
@@ -772,8 +793,8 @@ object AppUpdater {
     /**
      * Fetches the newest releasable update from GitHub. Returns null on failure.
      *
-     * With [includePrerelease] the whole release list is scanned (so pre-release / dev
-     * builds are offered); otherwise only the latest stable release is considered.
+     * With [includePrerelease] the newest of the stable and the pre-release builds is offered;
+     * otherwise only the latest stable release is considered.
      */
     @JvmStatic
     @JvmOverloads
@@ -782,30 +803,31 @@ object AppUpdater {
         includePrerelease: Boolean,
         strictVariantMatch: Boolean = false
     ): UpdateInfo? {
-        return try {
-            if (includePrerelease || strictVariantMatch) {
-                val text = httpGet("$RELEASES_URL?per_page=20") ?: return null
-                val all = Gson().fromJson(text, JsonArray::class.java) ?: return null
-                all.asSequence()
-                    // The list is only fetched to find a matching variant, but it still has to
-                    // respect the channel: a newer pre-release outranks the latest stable, so
-                    // without this a stable build is quietly offered a pre-release.
-                    .filter { includePrerelease || it.asJsonObject?.get("prerelease")?.asBoolean != true }
-                    .mapNotNull { el ->
-                        el.asJsonObject?.let { parseReleaseObject(it, noiconVariant, strictVariantMatch) }
-                    }.maxWithOrNull { a, b ->
-                        compareVersions(a.version, b.version)
-                    }
-            } else {
-                val text = httpGet(UPDATE_URL) ?: return null
-                parseReleaseObject(
-                    Gson().fromJson(text, JsonObject::class.java) ?: return null,
-                    noiconVariant,
-                    strictVariantMatch
-                )
+        return fetchReleases(includePrerelease).mapNotNull {
+            parseReleaseObject(it, noiconVariant, strictVariantMatch)
+        }.maxWithOrNull { a, b -> compareVersions(a.version, b.version) }
+    }
+
+    /**
+     * The latest stable release, and with [includePrerelease] also the latest pre-release.
+     * Releases that could not be fetched are left out.
+     */
+    private fun fetchReleases(includePrerelease: Boolean): List<JsonObject> {
+        val branches = if (includePrerelease) listOf(STABLE_BRANCH, PRERELEASE_BRANCH) else listOf(STABLE_BRANCH)
+        return branches.mapNotNull { branch ->
+            val text = httpGet(RELEASE_JSON_URL.format(branch)) ?: return@mapNotNull null
+            try {
+                Gson().fromJson(text, JsonObject::class.java)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not parse the $branch release", e)
+                null
             }
-        } catch (e: Exception) {
-            null
+        }.filter { release ->
+            // An upstream merge can bring in a feed for a differently signed companion.
+            if (release.get("download_url")?.asString?.startsWith("$RELEASES_URL/download/") != true) return@filter false
+            // Merging dev into main briefly brings a pre-release to main.
+            val version = release.get("version")?.asString ?: return@filter false
+            includePrerelease || semverParts(version).second.isEmpty()
         }
     }
 
@@ -815,19 +837,19 @@ object AppUpdater {
         strictVariantMatch: Boolean = false
     ): UpdateInfo? {
         return try {
-            val tag = root.get("tag_name")?.asString ?: return null
+            val releaseVersion = root.get("version")?.asString ?: return null
             val assets = root.getAsJsonArray("assets") ?: return null
             val asset = pickAsset(assets, noiconVariant, strictVariantMatch) ?: return null
             UpdateInfo().apply {
-                tagName = tag
-                version = normalizeVersion(tag)
-                releaseNotes = root.get("body")?.asString
+                version = normalizeVersion(releaseVersion)
+                releaseNotes = root.get("description")?.asString
                 assetName = asset.get("name")?.asString ?: ""
-                assetUrl = asset.get("browser_download_url")?.asString ?: ""
+                assetUrl = asset.get("download_url")?.asString ?: ""
                 assetSize = asset.get("size")?.asLong ?: 0
-                prerelease = root.get("prerelease")?.asBoolean ?: false
+                prerelease = semverParts(releaseVersion).second.isNotEmpty()
             }
         } catch (e: Exception) {
+            Log.w(TAG, "Could not read the release", e)
             null
         }
     }
@@ -874,7 +896,7 @@ object AppUpdater {
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             conn.disconnect()
             text
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -930,19 +952,39 @@ object AppUpdater {
     // Helpers
     // -----------------------------------------------------------------------------------
 
-    private fun prefs(context: Context): SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    /** The release the user chose to skip, or null. */
+    @JvmStatic
+    fun ignoredVersion(context: Context): String? =
+        readUpdater(context, Updater.IGNORED_VERSION, default = null) { it.getString(0) }
+
+    /**
+     * Updater state is kept by the settings provider: the settings screens (:ui) and the
+     * background check (main process) both use it, so neither may write its file itself.
+     */
+    private fun <T> readUpdater(context: Context, vararg keys: String, default: T, f: (Cursor) -> T): T = try {
+        SettingsContract.getSettings(context, Updater.getContentUri(context), keys, f)
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to read updater state", e)
+        default
+    }
+
+    private fun writeUpdater(context: Context, v: ContentValues.() -> Unit) {
+        try {
+            SettingsContract.setSettings(context, Updater.getContentUri(context), v)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to save updater state", e)
+        }
+    }
 
     private fun isDevBuild(): Boolean = BuildConfig.VERSION_NAME.contains("dev", ignoreCase = true)
 
     /** True when the "include pre-release builds" settings toggle is enabled OR current version is a dev build. */
     @JvmStatic
     fun includePrerelease(context: Context): Boolean =
-        isDevBuild() ||
-                prefsDefault(context).getBoolean(PREFS_INCLUDE_PRERELEASE, false)
+        isDevBuild() || getPrereleasePref(context) == true
 
     /**
-     * Records that this install is on the dev channel.
+     * Records that this installation is on the dev channel.
      *
      * Without this, the automatic dev opt-in (version-name based) would silently vanish
      * when the user upgrades in place to a later stable release, and they would have to
@@ -951,21 +993,47 @@ object AppUpdater {
      */
     @JvmStatic
     fun persistDevChannelIfNeeded(context: Context) {
-        if (!BuildConfig.VERSION_NAME.contains("dev", ignoreCase = true)) return
-        val prefs = prefsDefault(context)
-        if (!prefs.contains(PREFS_INCLUDE_PRERELEASE)) {
-            prefs.edit().putBoolean(PREFS_INCLUDE_PRERELEASE, true).apply()
+        if (!isDevBuild()) return
+        // Once is enough; every process runs this, and the main one holds the provider.
+        if (!PackageUtils.isMainProcess(context)) return
+        if (getPrereleasePref(context) == null) setPrereleasePref(context, true)
+    }
+
+    /**
+     * The "include pre-release builds" switch, or null while the user never chose. Kept by the
+     * settings provider: the switch is in the :ui process and the background check in the main
+     * one, so neither may cache or write the default preferences file itself.
+     */
+    private fun getPrereleasePref(context: Context): Boolean? = try {
+        SettingsContract.getSettings(context, App.getContentUri(context), arrayOf(App.INCLUDE_PRERELEASE)) {
+            if (it.isNull(0)) null else it.getInt(0) != 0
         }
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to read pre-release setting", e)
+        null
     }
 
     private fun setPrereleasePref(context: Context, value: Boolean) {
-        prefsDefault(context).edit().putBoolean(PREFS_INCLUDE_PRERELEASE, value).apply()
+        try {
+            SettingsContract.setSettings(context, App.getContentUri(context)) { put(App.INCLUDE_PRERELEASE, value) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to save pre-release setting", e)
+        }
     }
 
-    private fun prefsDefault(context: Context): SharedPreferences =
-        androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+    /** Closes a download connection off the main thread, where disconnect() may block on the network. */
+    private fun disconnectInBackground(connection: HttpURLConnection?) {
+        if (connection == null) return
+        Thread {
+            try {
+                connection.disconnect()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to close download connection", e)
+            }
+        }.start()
+    }
 
-    private fun runOnUiThread(activity: Activity, block: () -> Unit) {
+    private fun runOnUiThread(block: () -> Unit) {
         Handler(Looper.getMainLooper()).post { block() }
     }
 
@@ -984,8 +1052,7 @@ object AppUpdater {
      */
     @JvmStatic
     fun isArm64OnlyOn32BitProcess(context: Context): Boolean {
-        if (!isProcess32Bit()) return false
-        return isInstalledApkArm64Only(context)
+        return isProcess32Bit() && isInstalledApkArm64Only(context)
     }
 
     private fun isProcess32Bit(): Boolean {
@@ -997,7 +1064,7 @@ object AppUpdater {
     }
 
     /**
-     * Inspects the installed APK zip entries directly to check if it only contains
+     * Inspects the installed APK's ZIP entries directly to check if it only contains
      * arm64-v8a native libraries without any 32-bit (armeabi/armeabi-v7a) libraries.
      */
     private fun isInstalledApkArm64Only(context: Context): Boolean {
@@ -1019,7 +1086,7 @@ object AppUpdater {
             }
             hasArm64 && !hasArm32
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to inspect APK zip entries", e)
+            Log.w(TAG, "Failed to inspect APK ZIP entries", e)
             try {
                 val libDir = context.applicationInfo.nativeLibraryDir ?: return false
                 val path = libDir.lowercase()
@@ -1041,7 +1108,7 @@ object AppUpdater {
         if (activity.isFinishing) return false
 
         isAbiWarningShowing = true
-        MaterialAlertDialogBuilder(activity)
+        val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.abi_mismatch_title)
             .setMessage(R.string.abi_mismatch_message)
             .setCancelable(false)
@@ -1053,6 +1120,7 @@ object AppUpdater {
                 isAbiWarningShowing = false
             }
             .show()
+        dismissWithActivity(activity, dialog)
         return true
     }
 
@@ -1071,102 +1139,55 @@ object AppUpdater {
         )
     }
 
-    /** Downloads the universal build and hands it to the system installer. */
-    @JvmStatic
-    fun downloadAndInstallUniversalVariant(activity: Activity) {
-        downloadAndInstallNamedVariant(
-            activity,
-            titleRes = R.string.abi_mismatch_downloading_title,
-            preferredNameContains = emptyList(),
-            preferNoicon = activity.resources.getBoolean(R.bool.hide_launcher_icon_available),
-            directFileNameBuilder = { version, noicon ->
-                if (noicon) "microg-$version-noicon.apk" else "microg-$version.apk"
-            },
-            requireUniversalName = true
-        )
-    }
-
     private fun downloadAndInstallNamedVariant(
         activity: Activity,
         titleRes: Int,
         preferredNameContains: List<String>,
         preferNoicon: Boolean,
-        directFileNameBuilder: (version: String, noicon: Boolean) -> String,
-        requireUniversalName: Boolean = false
+        directFileNameBuilder: (version: String, noicon: Boolean) -> String
     ) {
         if (!ensureInstallPermission(activity) {
             downloadAndInstallNamedVariant(
-                it, titleRes, preferredNameContains, preferNoicon, directFileNameBuilder, requireUniversalName
+                it, titleRes, preferredNameContains, preferNoicon, directFileNameBuilder
             )
         }) return
-        ensureUpdateNotificationPermission(activity)
+        // No notification prompt here: settings already asks on launch, and a dialog opened
+        // now would collide with the download sheet.
 
         var isCancelled = false
         var activeConnection: HttpURLConnection? = null
 
-        val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            val padding = (16 * activity.resources.displayMetrics.density).toInt()
-            setPadding(padding, padding, padding, padding)
+        val dialog = DownloadProgressDialog(activity, titleRes, null, 0L) {
+            isCancelled = true
+            disconnectInBackground(activeConnection)
         }
-
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setTitle(titleRes)
-            .setView(progress)
-            .setCancelable(false)
-            .setNegativeButton(android.R.string.cancel) { _, _ ->
-                isCancelled = true
-                Thread {
-                    try { activeConnection?.disconnect() } catch (_: Exception) {}
-                }.start()
-            }
-            .setOnCancelListener {
-                isCancelled = true
-                Thread {
-                    try { activeConnection?.disconnect() } catch (_: Exception) {}
-                }.start()
-            }
-            .create()
         dialog.show()
 
         Thread {
             val candidateUrls = mutableListOf<String>()
 
-            try {
-                val text = httpGet("$RELEASES_URL?per_page=15")
-                if (text != null) {
-                    val all = Gson().fromJson(text, JsonArray::class.java)
-                    all?.forEach { el ->
-                        val root = el.asJsonObject ?: return@forEach
-                        val assets = root.getAsJsonArray("assets") ?: return@forEach
-                        val match = assets.mapNotNull { it.asJsonObject }.firstOrNull { obj ->
-                            val name = obj.get("name")?.asString?.lowercase() ?: return@firstOrNull false
-                            if (!name.endsWith(".apk")) return@firstOrNull false
-                            val hasNoicon = name.contains("noicon")
-                            if (hasNoicon != preferNoicon) return@firstOrNull false
-                            when {
-                                requireUniversalName ->
-                                    !name.contains("arm64-v8a") && !name.contains("armeabi-v7a")
-                                preferredNameContains.isNotEmpty() ->
-                                    preferredNameContains.any { name.contains(it) }
-                                else -> true
-                            }
-                        }
-                        val url = match?.get("browser_download_url")?.asString
-                        if (!url.isNullOrEmpty() && !candidateUrls.contains(url)) {
-                            candidateUrls.add(url)
-                        }
-                    }
+            fetchReleases(includePrerelease(activity)).forEach { root ->
+                val assets = root.getAsJsonArray("assets") ?: return@forEach
+                val match = assets.mapNotNull { it.asJsonObject }.firstOrNull { obj ->
+                    val name = obj.get("name")?.asString?.lowercase() ?: return@firstOrNull false
+                    if (!name.endsWith(".apk")) return@firstOrNull false
+                    val hasNoicon = name.contains("noicon")
+                    if (hasNoicon != preferNoicon) return@firstOrNull false
+                    preferredNameContains.isEmpty() || preferredNameContains.any { name.contains(it) }
                 }
-            } catch (_: Exception) {}
+                val url = match?.get("download_url")?.asString
+                if (!url.isNullOrEmpty() && !candidateUrls.contains(url)) {
+                    candidateUrls.add(url)
+                }
+            }
 
             val cleanVersion = BuildConfig.VERSION_NAME.trim().removePrefix("v").removePrefix("V")
                 .substringBefore(" ").substringBefore("(")
-            val tag = "v$cleanVersion"
+            val tag = cleanVersion
             val fileName = directFileNameBuilder(cleanVersion, preferNoicon)
             listOf(
-                "https://github.com/Jordan231111/MicroG-RE/releases/download/$tag/$fileName",
-                "https://github.com/Jordan231111/MicroG-RE/releases/latest/download/$fileName"
+                "$RELEASES_URL/download/$tag/$fileName",
+                "$RELEASES_URL/latest/download/$fileName"
             ).forEach { if (!candidateUrls.contains(it)) candidateUrls.add(it) }
 
             val targetFile = File(activity.cacheDir, "$DOWNLOAD_DIR/microg-re-abi-update.apk")
@@ -1174,16 +1195,16 @@ object AppUpdater {
             for (url in candidateUrls) {
                 if (isCancelled) break
                 Log.i(TAG, "Attempting ABI variant download from: $url")
-                val file = downloadUrlCancellable(url, targetFile, { isCancelled }) { conn ->
-                    activeConnection = conn
-                }
+                val file = downloadUrlCancellable(
+                    url, targetFile, { isCancelled }, { conn -> activeConnection = conn }, dialog::onProgress
+                )
                 if (file != null && file.length() > 0L) {
                     downloadedFile = file
                     break
                 }
             }
 
-            runOnUiThread(activity) {
+            runOnUiThread {
                 dialog.dismiss()
                 if (isCancelled) return@runOnUiThread
                 if (downloadedFile == null) {
@@ -1212,13 +1233,12 @@ object AppUpdater {
         val permission = Manifest.permission.POST_NOTIFICATIONS
         if (ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED) return
 
-        val prefs = prefs(activity)
-        val alreadyAsked = prefs.getBoolean(PREFS_NOTIF_ASKED, false)
+        val alreadyAsked = readUpdater(activity, Updater.NOTIFICATION_PERMISSION_ASKED, default = false) { it.getInt(0) != 0 }
         val canAskAgain = ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
         when {
             // Never asked before: show the system prompt directly.
             !alreadyAsked -> {
-                prefs.edit().putBoolean(PREFS_NOTIF_ASKED, true).apply()
+                writeUpdater(activity) { put(Updater.NOTIFICATION_PERMISSION_ASKED, true) }
                 ActivityCompat.requestPermissions(
                     activity, arrayOf(permission), REQUEST_NOTIFICATION_PERMISSION
                 )
@@ -1242,8 +1262,8 @@ object AppUpdater {
                 .setPositiveButton(R.string.update_notification_permission_open_settings) { _, _ ->
                     try {
                         activity.startActivity(
-                            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
                         )
                     } catch (e: Exception) {
                         Log.e(TAG, "Opening app notification settings failed", e)
@@ -1266,4 +1286,3 @@ object AppUpdater {
         }
     }
 }
-

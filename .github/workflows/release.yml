@@ -255,6 +255,9 @@ jobs:
             --notes-file "$NOTES" \
             "${FLAGS[@]}"
 
+          # Publish this fork’s signed APKs to the in-app updater.
+          .github/scripts/publish-release-json.sh "$TAG" "$NOTES" dist/*.apk
+
       # Pushes made with GITHUB_TOKEN do not trigger other workflows, so start the back merge manually.
       - name: "Back merge main to dev"
         if: steps.bump.outputs.name != '' && github.ref_name == 'main'

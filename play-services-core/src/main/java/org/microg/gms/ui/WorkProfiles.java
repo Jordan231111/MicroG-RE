@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2026 Morphe.
+ * https://github.com/MorpheApp/MicroG-RE/pull/269
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,6 +23,8 @@ import android.os.UserHandle;
 import android.os.UserManager;
 import android.util.Log;
 
+import androidx.core.content.ContextCompat;
+
 import java.lang.reflect.Method;
 
 /**
@@ -40,7 +43,7 @@ public class WorkProfiles {
      * profile has to be checked and not only its existence.
      */
     public static boolean hasManagedWorkProfile(Context context) {
-        UserManager userManager = (UserManager) context.getSystemService(Context.USER_SERVICE);
+        UserManager userManager = ContextCompat.getSystemService(context, UserManager.class);
         if (userManager == null) return false;
 
         UserHandle self = Process.myUserHandle();
