@@ -102,11 +102,7 @@ class AssistedSignInActivity : AppCompatActivity() {
 
         if (beginSignInRequest != null) {
             Log.d(TAG, "beginSignInRequest start")
-            val fragment = supportFragmentManager.findFragmentByTag(AssistedSignInFragment.TAG)
-            if (fragment != null) {
-                val assistedSignInFragment = fragment as AssistedSignInFragment
-                if (savedInstanceState == null) assistedSignInFragment.cancelLogin(true)
-            } else {
+            if (supportFragmentManager.findFragmentByTag(AssistedSignInFragment.TAG) == null) {
                 AssistedSignInFragment.newInstance(clientPackageName!!, googleSignInOptions!!, beginSignInRequest!!)
                     .show(supportFragmentManager, AssistedSignInFragment.TAG)
             }
@@ -168,25 +164,6 @@ class AssistedSignInActivity : AppCompatActivity() {
             }.onFailure { errorResult(Status.INTERNAL_ERROR) }
         } else {
             super.onActivityResult(requestCode, resultCode, data)
-        }
-    }
-
-    override fun onNewIntent(intent: Intent?) {
-        super.onNewIntent(intent)
-        val fragment = supportFragmentManager.findFragmentByTag(AssistedSignInFragment.TAG)
-        if (fragment != null) {
-            val assistedSignInFragment = fragment as AssistedSignInFragment
-            assistedSignInFragment.cancelLogin(true)
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        Log.d(TAG, "onResume")
-        val fragment = supportFragmentManager.findFragmentByTag(AssistedSignInFragment.TAG)
-        if (fragment != null) {
-            val assistedSignInFragment = fragment as AssistedSignInFragment
-            assistedSignInFragment.initView()
         }
     }
 }

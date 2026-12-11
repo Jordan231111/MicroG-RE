@@ -86,6 +86,7 @@ class AssistedSignInFragment : BottomSheetDialogFragment() {
     private var signInBack = false
     private var authStatusList: Map<String, Boolean?> = emptyMap()
     private var refreshJob: Job? = null
+    private var contentJob: Job? = null
 
     private var lastChooseAccount: Account? = null
 
@@ -98,13 +99,15 @@ class AssistedSignInFragment : BottomSheetDialogFragment() {
         accountManager = activity?.getSystemService<AccountManager>() ?: return errorResult()
     }
 
-    fun initView() {
+    override fun onResume() {
+        super.onResume()
         if (loginJob?.isActive == true || signInBack) return
         refreshJob?.cancel()
+        contentJob?.cancel()
         val requestedName = options.account?.name?.takeUnless { it == AuthConstants.DEFAULT_ACCOUNT }
         val authorizedOnly = beginSignInRequest.googleIdTokenRequestOptions.filterByAuthorizedAccounts()
         accounts = accountManager.getAccountsByType(AuthConstants.DEFAULT_ACCOUNT_TYPE)
-        refreshJob = lifecycleScope.launch {
+        refreshJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 if (accounts.isEmpty() && requestedName == null && !authorizedOnly) {
                     addGoogleAccount()
@@ -161,14 +164,26 @@ class AssistedSignInFragment : BottomSheetDialogFragment() {
         val single = choices.onlySelectable
         when {
             single != null -> autoSingleSignIn(single.key, single.value == true)
-            authStatusList.isEmpty() -> errorResult(if (choices.hasFailedChecks) Status.INTERNAL_ERROR
+            authStatusList.values.none { it != null } -> errorResult(if (choices.hasFailedChecks) Status.INTERNAL_ERROR
                 else Status(CommonStatusCodes.SIGN_IN_REQUIRED))
             else -> prepareMultiSignIn(authStatusList)
         }
     }
 
+    // A superseded profile lookup must not replace the user's latest choice.
+    private fun showContent(render: suspend () -> Unit) {
+        contentJob?.cancel()
+        contentJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                render()
+            } catch (e: Exception) {
+                errorResult(signInFailureStatus(e))
+            }
+        }
+    }
+
     private fun prepareMultiSignIn(authorizedAccounts: Map<String, Boolean?>) {
-        lifecycleScope.launch {
+        showContent {
             notifyCancelBtn(true)
             container?.removeAllViews()
             val chooseView = LayoutInflater.from(requireContext()).inflate(R.layout.assisted_signin_choose_layout, container, false)
@@ -211,7 +226,7 @@ class AssistedSignInFragment : BottomSheetDialogFragment() {
     }
 
     private fun prepareSignInLoading(accountName: String, cancelBlock: (() -> Unit)? = null) {
-        lifecycleScope.launch {
+        showContent {
             notifyCancelBtn(false)
             container?.removeAllViews()
             val loadingView =
@@ -236,8 +251,8 @@ class AssistedSignInFragment : BottomSheetDialogFragment() {
     }
 
     private fun prepareChooseLogin(accountName: String, permitted: Boolean = false) {
-        lifecycleScope.launch {
-            notifyCancelBtn(visible = true, backToMulti = authStatusList.size > 1)
+        showContent {
+            notifyCancelBtn(visible = true, backToMulti = authStatusList.values.count { it != null } > 1)
             container?.removeAllViews()
             val reloadView =
                 LayoutInflater.from(requireContext()).inflate(R.layout.assisted_signin_back_consent_layout, container, false)
@@ -313,6 +328,7 @@ class AssistedSignInFragment : BottomSheetDialogFragment() {
 
     override fun onDismiss(dialog: DialogInterface) {
         refreshJob?.cancel()
+        contentJob?.cancel()
         val host = activity
         if (!signInBack && host != null && !host.isFinishing && !host.isChangingConfigurations) {
             cancelLogin()

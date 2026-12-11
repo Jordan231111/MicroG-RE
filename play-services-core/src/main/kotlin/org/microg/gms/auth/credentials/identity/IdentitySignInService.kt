@@ -50,6 +50,7 @@ import org.microg.gms.auth.signin.CLIENT_PACKAGE_NAME
 import org.microg.gms.auth.signin.GOOGLE_SIGN_IN_OPTIONS
 import org.microg.gms.auth.signin.SignInConfigurationService
 import org.microg.gms.auth.signin.performSignOut
+import org.microg.gms.auth.signin.signInFailureStatus
 import org.microg.gms.common.AccountUtils
 import org.microg.gms.common.GmsService
 import org.microg.gms.common.PackageUtils
@@ -79,11 +80,8 @@ class IdentitySignInService : BaseService(TAG, GmsService.AUTH_API_IDENTITY_SIGN
 class IdentitySignInServiceImpl(private val context: Context, private val clientPackageName: String, override val lifecycle: Lifecycle) :
     ISignInService.Stub(), LifecycleOwner {
 
-    private val requestMap = mutableMapOf<String, GoogleSignInOptions>()
-
     override fun beginSignIn(callback: IBeginSignInCallback, request: BeginSignInRequest) {
         Log.d(TAG, "method 'beginSignIn' called")
-        Log.d(TAG, "Sign-in requested")
         if (request.googleIdTokenRequestOptions.isSupported) {
             if (request.googleIdTokenRequestOptions.serverClientId.isNullOrEmpty()) {
                 Log.d(TAG, "serverClientId is empty, return CANCELED ")
@@ -97,7 +95,6 @@ class IdentitySignInServiceImpl(private val context: Context, private val client
                 putByteArray(BEGIN_SIGN_IN_REQUEST, SafeParcelableSerializer.serializeToBytes(request))
                 putByteArray(GOOGLE_SIGN_IN_OPTIONS, SafeParcelableSerializer.serializeToBytes(options))
                 putString(CLIENT_PACKAGE_NAME, clientPackageName)
-                requestMap[request.sessionId] = options
             }
             callback.onResult(Status.SUCCESS, BeginSignInResult(performGoogleSignIn(bundle)))
         } else if (request.passkeyJsonRequestOptions.isSupported) {
@@ -139,18 +136,22 @@ class IdentitySignInServiceImpl(private val context: Context, private val client
     }
 
     override fun signOut(callback: IStatusCallback, requestTag: String) {
-        Log.d(TAG, "method signOut called, requestTag=$requestTag")
         lifecycleScope.launch {
-            val signInAccount = SignInConfigurationService.getDefaultAccount(context, clientPackageName)
-            val authOptions = SignInConfigurationService.getAuthOptions(context, clientPackageName).plus(requestMap[requestTag])
-            if (signInAccount != null && authOptions.isNotEmpty()) {
-                authOptions.forEach {
-                    performSignOut(context, clientPackageName, it, signInAccount)
+            val status = try {
+                // performSignIn persists the options of completed requests. Do not
+                // retain every abandoned request for the lifetime of the service.
+                SignInConfigurationService.getDefaultAccount(context, clientPackageName)?.let { account ->
+                    SignInConfigurationService.getAuthOptions(context, clientPackageName).forEach {
+                        performSignOut(context, clientPackageName, it, account)
+                    }
                 }
+                AccountUtils.get(context).removeSelectedAccount(clientPackageName)
+                SignInConfigurationService.setAuthInfo(context, clientPackageName, null, null)
+                Status.SUCCESS
+            } catch (e: Exception) {
+                signInFailureStatus(e)
             }
-            AccountUtils.get(context).removeSelectedAccount(clientPackageName)
-            SignInConfigurationService.setAuthInfo(context, clientPackageName, null, null)
-            callback.onResult(Status.SUCCESS)
+            runCatching { callback.onResult(status) }
         }
     }
 
@@ -158,7 +159,6 @@ class IdentitySignInServiceImpl(private val context: Context, private val client
         callback: IGetSignInIntentCallback, request: GetSignInIntentRequest
     ) {
         Log.d(TAG, "method 'getSignInIntent' called")
-        Log.d(TAG, "Sign-in requested")
         if (request.serverClientId.isNullOrEmpty()) {
             Log.d(TAG, "serverClientId is empty, return CANCELED ")
             callback.onResult(Status.CANCELED, null)
@@ -173,7 +173,6 @@ class IdentitySignInServiceImpl(private val context: Context, private val client
             putByteArray(GET_SIGN_IN_INTENT_REQUEST, SafeParcelableSerializer.serializeToBytes(request))
             putByteArray(GOOGLE_SIGN_IN_OPTIONS, SafeParcelableSerializer.serializeToBytes(options))
             putString(CLIENT_PACKAGE_NAME, clientPackageName)
-            requestMap[request.sessionId] = options
         }
         callback.onResult(Status.SUCCESS, performGoogleSignIn(bundle))
     }

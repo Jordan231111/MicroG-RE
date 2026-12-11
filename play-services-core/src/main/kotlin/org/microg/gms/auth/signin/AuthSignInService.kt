@@ -133,8 +133,8 @@ class AuthSignInServiceImpl(
                 SignInConfigurationService.setAuthInfo(context, packageName, null, null)
                 runCatching { callbacks.onSignOut(Status.SUCCESS) }
             } catch (e: Exception) {
-                Log.w(TAG, e)
-                runCatching { callbacks.onSignIn(null, Status.INTERNAL_ERROR) }
+                val status = signInFailureStatus(e)
+                runCatching { callbacks.onSignOut(status) }
             }
         }
     }
