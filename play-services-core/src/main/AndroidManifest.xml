@@ -186,6 +186,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission
         android:name="android.permission.CHANGE_DEVICE_IDLE_TEMP_WHITELIST"
@@ -345,6 +346,7 @@
 
         <service
             android:name="org.microg.gms.checkin.CheckinService"
+            android:foregroundServiceType="dataSync"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.gms.checkin.BIND_TO_SERVICE" />
@@ -402,10 +404,12 @@
 
         <service
             android:name="org.microg.gms.gcm.McsService"
+            android:foregroundServiceType="dataSync"
             android:process=":persistent" />
 
         <service
             android:name="org.microg.gms.gcm.GcmInGmsService"
+            android:foregroundServiceType="dataSync"
             android:exported="false"
             android:process=":persistent"/>
 
@@ -1549,6 +1553,7 @@
 
         <service
             android:name="org.microg.gms.findmydevice.gcm.GcmReceiverService"
+            android:foregroundServiceType="dataSync"
             android:exported="false"
             android:process=":persistent"/>
 
@@ -1563,6 +1568,7 @@
 
         <service
             android:name="org.microg.gms.auth.gcm.GcmReceiverService"
+            android:foregroundServiceType="dataSync"
             android:exported="false"
             android:process=":persistent"/>
 
