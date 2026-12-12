@@ -9,6 +9,7 @@ import com.google.android.gms.drive.Contents;
 import com.google.android.gms.games.PlayerEntity;
 import com.google.android.gms.games.internal.IGamesCallbacks;
 import com.google.android.gms.games.internal.IGamesClient;
+import com.google.android.gms.games.playergameevent.PlayerGameEvent;
 import com.google.android.gms.games.snapshot.SnapshotMetadataChangeEntity;
 
 interface IGamesService {
@@ -119,4 +120,8 @@ interface IGamesService {
     void requestServerSideAccess(IGamesCallbacks callbacks, String serverClientId, boolean forceRefreshToken) = 27002;
     void requestServerSideAccessForScopes(IGamesCallbacks callbacks, String serverClientId, boolean forceRefreshToken, in List<String> scopes) = 27011;
 
+    // AIDL adds FIRST_CALL_TRANSACTION. Wire IDs are 27014, 27015 and 27016.
+    void recordPlayerGameEvent(in PlayerGameEvent event) = 27013;
+    void recordPlayerGameEvents(in List<PlayerGameEvent> events) = 27014;
+    void requestPlayerGameEventsUpload() = 27015;
 }

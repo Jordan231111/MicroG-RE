@@ -30,6 +30,7 @@ import com.android.volley.TimeoutError
 import com.android.volley.VolleyError
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.Feature
 import com.google.android.gms.common.Scopes
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
@@ -45,6 +46,7 @@ import com.google.android.gms.games.GamesStatusCodes
 import com.google.android.gms.games.Player
 import com.google.android.gms.games.PlayerColumns
 import com.google.android.gms.games.PlayerEntity
+import com.google.android.gms.games.playergameevent.PlayerGameEvent
 import com.google.android.gms.games.internal.IGamesCallbacks
 import com.google.android.gms.games.internal.IGamesClient
 import com.google.android.gms.games.internal.IGamesService
@@ -154,10 +156,15 @@ class GamesService : BaseService(TAG, GmsService.GAMES) {
                 }
                 // RE changes end
 
+                val service = GamesServiceImpl(this@GamesService, lifecycle, packageName, account, player)
                 callback.onPostInitCompleteWithConnectionInfo(
-                    CommonStatusCodes.SUCCESS,
-                    GamesServiceImpl(this@GamesService, lifecycle, packageName, account, player),
-                    ConnectionInfo()
+                    CommonStatusCodes.SUCCESS, service, ConnectionInfo().apply {
+                        if (!player.playerId.isNullOrBlank() && scopes.any {
+                                it.scopeUri == Scopes.GAMES_LITE || it.scopeUri == Scopes.GAMES
+                            }) {
+                            features = arrayOf(Feature("games_player_game_events", 1))
+                        }
+                    }
                 )
                 Log.d(TAG, "Games connection established for $packageName")
             } catch (e: Exception) {
@@ -844,6 +851,33 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
                 callbacks?.commitSnapshotResult(DataHolder.empty(GamesStatusCodes.SNAPSHOT_COMMIT_FAILED.code))
             }
         }
+    }
+
+    // GameStatsClient player events are separate from the legacy EventsClient counters.
+    private val playerEvents by lazy {
+        PlayerGameEvents(lifecycleScope, packageName) { body ->
+            val id = requireNotNull(player.playerId).also { require(it.isNotBlank()) }
+            val manager = AuthManager(context, account.name, packageName, SERVICE_GAMES_LITE)
+            check(manager.isPermitted || AuthPrefs.isTrustGooglePermitted(context)) { "Games grant required" }
+            val authorization = checkNotNull(manager.requestAuth(true).auth) { "Games authorization unavailable" }
+            requestGamesInfo(context, com.android.volley.Request.Method.POST, authorization,
+                "https://games.googleapis.com/games/v1/players/" + android.net.Uri.encode(id) + "/gameStats:batchRecordEvents",
+                null, body)
+        }
+    }
+
+    override fun recordPlayerGameEvent(event: PlayerGameEvent) {
+        recordPlayerGameEvents(listOf(event))
+    }
+
+    override fun recordPlayerGameEvents(events: List<PlayerGameEvent>) {
+        check(PackageUtils.getAndCheckCallingPackageWithoutSpoofing(context, packageName) == packageName)
+        playerEvents.record(events)
+    }
+
+    override fun requestPlayerGameEventsUpload() {
+        check(PackageUtils.getAndCheckCallingPackageWithoutSpoofing(context, packageName) == packageName)
+        playerEvents.requestUpload()
     }
 
     override fun loadEvents(callbacks: IGamesCallbacks?, forceReload: Boolean) {

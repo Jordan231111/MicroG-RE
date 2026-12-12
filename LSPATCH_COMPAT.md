@@ -25,4 +25,12 @@ The request checks create and cancel pending intents without launching consent. 
 
 Synthetic checks establish local protocol behavior. A visible account chooser establishes UI routing. Authenticated game-backend acceptance requires completing the corresponding game flow with the exact final production bundle and companion; neither of the first two checks establishes that result.
 
+## Play Games player events
+
+The Games service advertises `games_player_game_events` version 1 on a signed-in Games connection with a player and a Games grant. This implements the buffered [GameStatsClient](https://developers.google.com/android/reference/com/google/android/gms/games/GameStatsClient) contract. It does not advertise the immediate variant. Legacy event counters and achievement unlocks are separate APIs.
+
+For SDK 22.0.0, record-one, record-many and request-upload use wire IDs 27014 through 27016. The AIDL identifiers are one lower because Android adds FIRST_CALL_TRANSACTION. PlayerGameEvent parcels contain elapsed realtime in milliseconds, an event name and a property bundle in fields 1 through 3. Recheck the public SDK contract before adding features or changing parcel fields.
+
+The per-connection queue uses the [batchRecordEvents contract](https://developer.android.com/games/services/web/api/rest/v1/gameStats/batchRecordEvents). Only pending work starts a worker. Pending events live in memory and can be lost on process death. Retries preserve client-generated event IDs. The synthetic checks in `tools/test_google_id_options.sh` cover field decoding, time conversion, typed properties, batch boundaries, partial failures and repeat submission. For device acceptance, verify real sign-in and a completed game event request after entering the game. A quiet notification channel alone cannot prove support.
+
 ELF LOAD-segment alignment and APK ZIP alignment are independent checks. The current Conscrypt and Cronet artifacts require page-size compatibility mode on 16 KB systems; see README for the supported native limits.
