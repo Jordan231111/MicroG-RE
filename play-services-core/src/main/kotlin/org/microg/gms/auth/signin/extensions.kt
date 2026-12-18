@@ -49,19 +49,19 @@ val GoogleSignInOptions.scopeUris
     get() = scopes.orEmpty().sortedBy { it.scopeUri }
 
 val GoogleSignInOptions.includeId
-    get() = scopeUris.any { it.scopeUri == Scopes.OPENID } || scopeUris.any { it.scopeUri == Scopes.GAMES_LITE }
+    get() = scopes.orEmpty().any { it.scopeUri == Scopes.OPENID || it.scopeUri == Scopes.GAMES_LITE }
 
 val GoogleSignInOptions.includeEmail
-    get() = scopeUris.any { it.scopeUri == Scopes.EMAIL } || scopeUris.any { it.scopeUri == Scopes.GAMES_LITE }
+    get() = scopes.orEmpty().any { it.scopeUri == Scopes.EMAIL || it.scopeUri == Scopes.GAMES_LITE }
 
 val GoogleSignInOptions.includeProfile
-    get() = scopeUris.any { it.scopeUri == Scopes.PROFILE }
+    get() = scopes.orEmpty().any { it.scopeUri == Scopes.PROFILE }
 
 val GoogleSignInOptions.includeUnacceptableScope
-    get() = scopeUris.any { it.scopeUri !in ACCEPTABLE_SCOPES }
+    get() = scopes.orEmpty().any { it.scopeUri !in ACCEPTABLE_SCOPES }
 
 val GoogleSignInOptions.includeGame
-    get() = scopeUris.any { it.scopeUri.contains(Scopes.GAMES) }
+    get() = scopes.orEmpty().any { it.scopeUri == Scopes.GAMES || it.scopeUri == Scopes.GAMES_LITE }
 
 val consentRequestOptions: String?
     get() = runCatching {
@@ -71,9 +71,8 @@ val consentRequestOptions: String?
     }.getOrNull()
 
 fun getOAuthManager(context: Context, packageName: String, options: GoogleSignInOptions?, account: Account, includeGrantedScopes: String? = null): AuthManager {
-    val scopes = options?.scopes.orEmpty().sortedBy { it.scopeUri }.toMutableList().apply {
-        if (options?.includeGame == true) { add(Scope(Scopes.GAMES_LITE)) }
-    }
+    // Keep the same grant key as Games Connect. The SDK already selects games or games_lite.
+    val scopes = options?.scopeUris.orEmpty()
     return AuthManager(context, account.name, packageName, "oauth2:${scopes.joinToString(" ")}").also {
         it.includeGrantedScopes = includeGrantedScopes ?: "1"
     }

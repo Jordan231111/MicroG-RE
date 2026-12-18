@@ -22,7 +22,7 @@ cleanup() {
 }
 trap cleanup EXIT
 javac --release 11 -cp "$android_jar" -d "$work" "$src/TestGoogleIdOptions.java" "$src/TestSignInRequests.java" "$src/TestPlayerGameEvents.java"
-"$d8" --lib "$android_jar" --min-api 34 --output "$work/checks.jar" "$work"/*.class
+"$d8" --lib "$android_jar" --min-api 31 --output "$work/checks.jar" "$work"/*.class
 created=$(adb -s "$serial" shell mktemp -d /data/local/tmp/microg-google-id-XXXXXXXX | tr -d '\r')
 [[ "$created" =~ ^/data/local/tmp/microg-google-id-[A-Za-z0-9]+$ ]]
 remote_dir=$created

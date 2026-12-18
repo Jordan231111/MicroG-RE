@@ -30,7 +30,6 @@ import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.auth.api.signin.internal.ISignInCallbacks
 import com.google.android.gms.auth.api.signin.internal.ISignInService
 import com.google.android.gms.common.Feature
-import com.google.android.gms.common.Scopes
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.common.api.Status
@@ -58,7 +57,8 @@ class AuthSignInService : BaseService(TAG, GmsService.AUTH_GOOGLE_SIGN_IN) {
         val packageName = PackageUtils.getAndCheckCallingPackageWithoutSpoofing(this, request.packageName)
         // RE changes end
             ?: throw IllegalArgumentException("Missing package name")
-        val binder = AuthSignInServiceImpl(this, lifecycle, packageName, request.account, request.scopes.asList(), request.extras).asBinder()
+        val binder = AuthSignInServiceImpl(this, lifecycle, packageName, request.account,
+            request.scopes.orEmpty().asList(), request.extras ?: Bundle.EMPTY).asBinder()
         callback.onPostInitCompleteWithConnectionInfo(CommonStatusCodes.SUCCESS, binder, ConnectionInfo().apply {
             features = arrayOf(Feature("user_service_account_management", 1))
         })
@@ -84,7 +84,7 @@ class AuthSignInServiceImpl(
         lifecycleScope.launchWhenStarted {
             try {
                 var currentAccount = account ?: options?.account
-                if (options?.scopes?.any { it.scopeUri.contains(Scopes.GAMES) } == true) {
+                if (options?.includeGame == true) {
                     currentAccount = currentAccount ?: GamesConfigurationService.getDefaultAccount(context, packageName)
                     if (currentAccount == null && GamesConfigurationService.loadPlayedGames(context)?.any { it == packageName } == false) {
                         currentAccount = GamesConfigurationService.getDefaultAccount(context, GAMES_PACKAGE_NAME)
@@ -126,7 +126,7 @@ class AuthSignInServiceImpl(
                         performSignOut(context, packageName, it, account)
                     }
                 }
-                if (options?.scopes?.any { it.scopeUri.contains(Scopes.GAMES) } == true) {
+                if (options?.includeGame == true) {
                     GamesConfigurationService.setDefaultAccount(context, packageName, null)
                 }
                 AccountUtils.get(context).removeSelectedAccount(packageName)

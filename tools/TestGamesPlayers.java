@@ -1,7 +1,10 @@
 import android.accounts.Account;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -101,6 +104,96 @@ public final class TestGamesPlayers {
         }
         scoreRows(service);
         fetchRequests();
+        gamesSignInFailures();
+        popupRequests();
+    }
+
+    private static void popupRequests() throws Exception {
+        Method parse = Class.forName("org.microg.gms.games.utils.AccountPromptManagerKt")
+                .getMethod("gamesPopup", Bundle.class, IBinder.class);
+        Class<?> wrapper = Class.forName("com.google.android.gms.common.internal.BinderWrapper");
+        IBinder parent = new Binder();
+        Parcelable token = (Parcelable) wrapper.getConstructor(IBinder.class).newInstance(parent);
+        String provider = (String) Class.forName("org.microg.gms.common.Constants").getField("GMS_PACKAGE_NAME").get(null);
+        equal(null, parse.invoke(null, null, null));
+        for (String prefix : new String[]{"com.google.android.gms.games.key.", provider + ".games.key."}) {
+            Bundle options = new Bundle();
+            options.putParcelable(prefix + "popupWindowToken", token);
+            equal(null, parse.invoke(null, options, null));
+            options.putBoolean(prefix + "showConnectingPopup", true);
+            Object popup = parse.invoke(null, options, null);
+            equal(parent, popup.getClass().getMethod("getToken").invoke(popup));
+            equal(android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL,
+                    popup.getClass().getMethod("getGravity").invoke(popup));
+            options.putInt(prefix + "connectingPopupGravity", android.view.Gravity.NO_GRAVITY);
+            popup = parse.invoke(null, options, null);
+            equal(android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL,
+                    popup.getClass().getMethod("getGravity").invoke(popup));
+            options.putInt(prefix + "connectingPopupGravity", android.view.Gravity.BOTTOM);
+            equal(android.view.Gravity.BOTTOM, parse.invoke(null, options, null).getClass()
+                    .getMethod("getGravity").invoke(parse.invoke(null, options, null)));
+            options.putBoolean(prefix + "skipWelcomePopup", true);
+            equal(null, parse.invoke(null, options, parent));
+            options.remove(prefix + "skipWelcomePopup");
+            options.putBoolean(prefix + "isHeadless", true);
+            equal(null, parse.invoke(null, options, parent));
+            options.remove(prefix + "isHeadless");
+            options.remove(prefix + "popupWindowToken");
+            equal(null, parse.invoke(null, options, null));
+            equal(parent, parse.invoke(null, options, parent).getClass()
+                    .getMethod("getToken").invoke(parse.invoke(null, options, parent)));
+        }
+        Bundle conflict = new Bundle();
+        conflict.putBoolean("com.google.android.gms.games.key.skipWelcomePopup", true);
+        conflict.putBoolean(provider + ".games.key.skipWelcomePopup", false);
+        equal(null, parse.invoke(null, conflict, parent));
+    }
+
+    private static void gamesSignInFailures() throws Exception {
+        AtomicInteger binds = new AtomicInteger();
+        Context context = new ContextWrapper(null) {
+            @Override public String getPackageName() { return "synthetic.caller"; }
+            @Override public boolean bindService(Intent intent, ServiceConnection connection, int flags) {
+                binds.incrementAndGet();
+                return false;
+            }
+            @Override public void unbindService(ServiceConnection connection) {}
+        };
+        Object lifecycle = lifecycle("STARTED");
+        Object service = Class.forName("org.microg.gms.games.GamesConnectServiceImpl")
+                .getConstructor(Context.class, Class.forName("androidx.lifecycle.Lifecycle"), String.class)
+                .newInstance(context, lifecycle, context.getPackageName());
+        String prefix = "com.google.android.gms.games.internal.connect.";
+        Class<?> requestClass = Class.forName(prefix + "GamesSignInRequest");
+        Class<?> choiceClass = Class.forName(prefix + "SignInResolutionResult");
+        Class<?> callbackClass = Class.forName(prefix + "IGamesConnectCallbacks");
+        Method signIn = service.getClass().getMethod("signIn", callbackClass, requestClass);
+        String key = (String) Class.forName("org.microg.gms.games.ExtensionsKt").getField("EXTRA_ACCOUNT").get(null);
+        Object request = requestClass.getConstructor().newInstance();
+        Object choice = choiceClass.getConstructor().newInstance();
+        requestClass.getField("previousStepResolutionResult").set(request, choice);
+        var results = new java.util.ArrayList<Integer>();
+        Object callback = Proxy.newProxyInstance(callbackClass.getClassLoader(), new Class<?>[]{callbackClass},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("onSignIn")) {
+                        results.add((Integer) args[0].getClass().getMethod("getStatusCode").invoke(args[0]));
+                        if (args[1] != null) results.add(-1);
+                    }
+                    return null;
+                });
+        // Neither a canceled selection nor an account from another provider may start a default lookup.
+        onMain(() -> signIn.invoke(service, callback, request));
+        choiceClass.getField("resultData").set(choice, new Intent());
+        onMain(() -> signIn.invoke(service, callback, request));
+        choiceClass.getField("resultData").set(choice, new Intent().putExtra(key, new Account("test", "other")));
+        onMain(() -> signIn.invoke(service, callback, request));
+        equal(java.util.List.of(16, 16, 5), results);
+        equal(0, binds.get());
+        requestClass.getField("previousStepResolutionResult").set(request, null);
+        onMain(() -> signIn.invoke(service, callback, request));
+        equal(1, binds.get());
+        equal(java.util.List.of(16, 16, 5, 8), results);
+        setState(lifecycle, "DESTROYED");
     }
 
     private static void scoreRows(IBinder service) throws Exception {

@@ -25,6 +25,23 @@ The request checks create and cancel pending intents without launching consent. 
 
 Synthetic checks establish local protocol behavior. A visible account chooser establishes UI routing. Authenticated game-backend acceptance requires completing the corresponding game flow with the exact final production bundle and companion; neither of the first two checks establishes that result.
 
+Games and Games Connect now allocate independent pending intents for each account/scope
+request. Cancellation stays canceled, failed Games authentication cannot produce a successful
+activity result, and lifecycle cancellation stops the request. Interactive and automatic Games
+authentication use the same normalized scope key. Real service handlers take priority over the
+generic disabled-service fallback. Unsupported APIs still return their existing errors.
+
+The welcome prompt uses the authenticated player's name and avatar and the SDK's supplied
+window token. It is an application panel, requires no system overlay grant, respects headless
+and skip-popup flags, and is removed on dismissal, parent removal or explicit cancellation.
+Standard Google bundle keys and the companion's renamed aliases are accepted.
+
+On MuMu 1, Android 12/API 32, the final release passed 79 Google ID checks, 14 isolated
+pending requests, 33 player-event checks, 194 player/popup checks and the diagnostic-privacy
+test. Archero's Java Play Games SDK and original managed Google login callback both reported
+successful authentication with a real player result. The welcome appeared on cold launch and
+disappeared when the game was backgrounded. These observations cover the tested integration.
+
 ## Play Games player events
 
 The Games service advertises `games_player_game_events` version 1 on a signed-in Games connection with a player and a Games grant. This implements the buffered [GameStatsClient](https://developers.google.com/android/reference/com/google/android/gms/games/GameStatsClient) contract. It does not advertise the immediate variant. Legacy event counters and achievement unlocks are separate APIs.

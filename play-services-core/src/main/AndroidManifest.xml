@@ -1601,7 +1601,8 @@
         <service
             android:name="org.microg.gms.DummyService"
             android:exported="true">
-            <intent-filter>
+            <!-- Some flavors provide real handlers for these actions. Prefer them when available. -->
+            <intent-filter android:priority="-1">
                 <action android:name="com.google.android.contextmanager.service.ContextManagerService.START" />
                 <action android:name="${basePackageName}.android.contextmanager.service.ContextManagerService.START" />
                 <action android:name="com.google.android.gms.accounts.ACCOUNT_SERVICE" />

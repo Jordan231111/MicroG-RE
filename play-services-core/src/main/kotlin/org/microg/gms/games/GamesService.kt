@@ -7,7 +7,6 @@ package org.microg.gms.games
 
 import android.accounts.Account
 import android.accounts.AccountManager
-import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -20,7 +19,6 @@ import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.text.TextUtils
 import android.util.Log
-import androidx.core.app.PendingIntentCompat
 import androidx.core.os.bundleOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -77,6 +75,7 @@ import org.microg.gms.games.leaderboards.LeaderboardsApiClient
 import org.microg.gms.games.leaderboards.SubmitLeaderboardScoreResponse
 import org.microg.gms.games.snapshot.SnapshotsDataClient
 import org.microg.gms.games.utils.AccountPromptManager
+import org.microg.gms.games.utils.gamesPopup
 import org.microg.gms.utils.warnOnTransactionIssues
 import java.io.File
 import java.io.FileOutputStream
@@ -94,16 +93,8 @@ class GamesService : BaseService(TAG, GmsService.GAMES) {
             Log.d(TAG, "Sending SIGN_IN_REQUIRED to $packageName")
             callback.onPostInitCompleteWithConnectionInfo(ConnectionResult.SIGN_IN_REQUIRED, null, ConnectionInfo().apply {
                 params = bundleOf(
-                    "pendingIntent" to PendingIntentCompat.getActivity(
-                        this@GamesService,
-                        packageName.hashCode(),
-                        Intent(this@GamesService, GamesSignInActivity::class.java).apply {
-                            putExtra(EXTRA_GAME_PACKAGE_NAME, request.packageName)
-                            putExtra(EXTRA_ACCOUNT, account)
-                            putExtra(EXTRA_SCOPES, request.scopes)
-                        },
-                        PendingIntent.FLAG_UPDATE_CURRENT,
-                        false
+                    "pendingIntent" to gamesSignInResolution(
+                        this@GamesService, request.packageName ?: packageName, account, request.scopes.orEmpty()
                     )
                 )
             })
@@ -111,7 +102,7 @@ class GamesService : BaseService(TAG, GmsService.GAMES) {
 
         lifecycleScope.launchWhenStarted {
             try {
-                val scopes = request.scopes.toList().realScopes
+                val scopes = request.scopes.orEmpty().toList().realScopes
                 Log.d(TAG, "handleServiceRequest scopes to ${scopes.joinToString(" ")}")
 
                 val currentAccount = if (request.account?.name == AuthConstants.DEFAULT_ACCOUNT) {
@@ -144,18 +135,6 @@ class GamesService : BaseService(TAG, GmsService.GAMES) {
 
                 val player = JSONObject(GamesConfigurationService.getPlayer(this@GamesService, account, packageName)).toPlayer()
 
-                // RE changes start
-                // The connecting popup used a system overlay window, which is not supported
-                // because SYSTEM_ALERT_WINDOW is not declared.
-                if (false) {
-                    val showConnectingPopup = request.extras.getBoolean(EXTRA_SHOW_CONNECTING_POPUP, false)
-                    if (showConnectingPopup) {
-                        Log.d(TAG, "handleServiceRequest: showConnectingPopup")
-                        AccountPromptManager.getInstance(this@GamesService).show(player.displayName, player.iconImageUrl)
-                    }
-                }
-                // RE changes end
-
                 val service = GamesServiceImpl(this@GamesService, lifecycle, packageName, account, player)
                 callback.onPostInitCompleteWithConnectionInfo(
                     CommonStatusCodes.SUCCESS, service, ConnectionInfo().apply {
@@ -167,6 +146,7 @@ class GamesService : BaseService(TAG, GmsService.GAMES) {
                     }
                 )
                 Log.d(TAG, "Games connection established for $packageName")
+                service.showWelcomePopup(null, request.extras)
             } catch (e: Exception) {
                 Log.w(TAG, e)
                 runCatching { callback.onPostInitCompleteWithConnectionInfo(ConnectionResult.INTERNAL_ERROR, null, null) }
@@ -195,11 +175,12 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
     }.getOrNull()
 
     override fun clientDisconnecting(clientId: Long) {
-        Log.d(TAG, "Not yet implemented: clientDisconnecting($clientId)")
+        cancelPopups()
     }
 
     override fun signOut(callbacks: IGamesCallbacks?) {
         Log.d(TAG, "signOut called")
+        cancelPopups()
         lifecycleScope.launchWhenStarted {
             GamesConfigurationService.setDefaultAccount(context, packageName, null)
             callbacks?.onSignOutComplete()
@@ -215,12 +196,16 @@ class GamesServiceImpl(val context: Context, override val lifecycle: Lifecycle, 
     }
 
     override fun showWelcomePopup(windowToken: IBinder?, extraArgs: Bundle?) {
-        runCatching { extraArgs?.keySet() }
-        Log.d(TAG, "Not yet implemented: showWelcomePopup($windowToken, $extraArgs)")
+        runCatching {
+            val popup = gamesPopup(extraArgs, windowToken) ?: return
+            if (player.playerId.isNullOrBlank() || player.displayName.isNullOrBlank()) return
+            AccountPromptManager.getInstance(context).show(packageName, popup.token,
+                player.displayName, player.iconImageUri?.toString(), popup.gravity)
+        }.onFailure { Log.w(TAG, "Welcome request unavailable (${it.javaClass.simpleName})") }
     }
 
     override fun cancelPopups() {
-        Log.d(TAG, "Not yet implemented: cancelPopups")
+        AccountPromptManager.getInstance(context).remove(packageName)
     }
 
     override fun getCurrentAccountName(): String? {

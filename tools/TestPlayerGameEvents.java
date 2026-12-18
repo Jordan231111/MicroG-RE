@@ -119,7 +119,7 @@ public final class TestPlayerGameEvents {
         properties.putDouble("invalid", Double.NaN);
         reject(encode, input, 10000L, 2200L);
         properties.remove("invalid");
-        properties.putString("oversize", "x".repeat(1025));
+        properties.putString("oversize", String.join("", Collections.nCopies(1025, "x")));
         reject(encode, input, 10000L, 2200L);
         properties.clear();
         for (int i = 0; i < 26; i++) properties.putLong("k"+i, i);
