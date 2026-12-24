@@ -106,7 +106,7 @@ object AppUpdater {
     private const val DOWNLOAD_DIR = "updater"
     private const val DOWNLOAD_FILE = "microg-re-update.apk"
     private const val USER_AGENT = "MicroG-RE-Updater"
-    private const val WEBSITE_DOWNLOAD_URL = "https://morphe.software/microg"
+    private const val WEBSITE_DOWNLOAD_URL = "$RELEASES_URL/latest"
     private const val TIMEOUT_MS = 15000
     private const val TAG = "AppUpdater"
 
@@ -596,15 +596,12 @@ object AppUpdater {
         })
     }
 
-    /**
-     * Shows an update failure. The only action opens the Morphe website, so the user can still
-     * download and install the update by hand when the in-app update cannot be used.
-     */
+    /** Manual updates must use the same signing identity as this fork. */
     private fun showErrorDialog(context: Context, message: String) {
         MaterialAlertDialogBuilder(context)
             .setTitle(R.string.update_failed_title)
             .setMessage(message)
-            .setPositiveButton(R.string.update_download_from_website) { _, _ ->
+            .setPositiveButton(R.string.pref_github) { _, _ ->
                 openWebsiteDownload(context)
             }
             .show()
