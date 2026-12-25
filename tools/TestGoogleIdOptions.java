@@ -71,6 +71,7 @@ public final class TestGoogleIdOptions {
         equal(false, read(parse.invoke(parser, legacy), "isAutoSelectAllowed"));
         accountSelection();
         signInResultStatus();
+        pickerDismissal();
         signInFailures();
         legacyCredentialErrors();
         credentialBundle();
@@ -146,6 +147,26 @@ public final class TestGoogleIdOptions {
         equal(0, code.invoke(mapping.invoke(null, -1, constructor.newInstance(0, null), true)));
         equal(8, code.invoke(mapping.invoke(null, -1, constructor.newInstance(0, null), false)));
         equal(16, code.invoke(mapping.invoke(null, 0, null, false)));
+    }
+
+    private static void pickerDismissal() throws Exception {
+        Class<?> status = Class.forName("com.google.android.gms.common.api.Status");
+        Method makeResult = Class.forName("org.microg.gms.auth.signin.AuthSignInActivityKt")
+                .getMethod("signInResultIntent", status);
+        Method readError = Class.forName("org.microg.gms.auth.credentials.GoogleIdSignInKt")
+                .getMethod("googleIdResultException", int.class, android.content.Intent.class);
+        android.content.Intent canceled = (android.content.Intent) makeResult.invoke(null, status.getField("CANCELED").get(null));
+        // The legacy SDK consumes the integer extra. The companion also has two Status readers.
+        equal(12501, canceled.getIntExtra("errorCode", -1));
+        equal(true, read(canceled.getParcelableExtra("googleSignInStatus"), "isCanceled"));
+        for (int result : new int[]{android.app.Activity.RESULT_CANCELED, android.app.Activity.RESULT_OK}) {
+            Object error = readError.invoke(null, result, canceled);
+            equal(true, ((String) read(error, "getType")).endsWith("TYPE_USER_CANCELED"));
+        }
+        android.content.Intent failed = (android.content.Intent) makeResult.invoke(null, status.getField("INTERNAL_ERROR").get(null));
+        equal(8, failed.getIntExtra("errorCode", -1));
+        android.content.Intent success = (android.content.Intent) makeResult.invoke(null, status.getField("SUCCESS").get(null));
+        equal(false, success.hasExtra("errorCode"));
     }
 
     private static void credentialBundle() throws Exception {

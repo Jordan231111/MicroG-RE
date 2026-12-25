@@ -25,6 +25,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.SignInCredential
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount
 import com.google.android.gms.auth.api.signin.GoogleSignInApi
+import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes
 import com.google.android.gms.auth.api.signin.SignInAccount
 import com.google.android.gms.auth.api.signin.internal.SignInConfiguration
 import com.google.android.gms.common.api.CommonStatusCodes
@@ -44,6 +45,16 @@ import org.microg.gms.utils.getApplicationLabel
 private const val TAG = "AuthSignInActivity"
 private const val REQUEST_CODE_ADD_ACCOUNT = 100
 
+internal fun signInResultIntent(status: Status): Intent = Intent().apply {
+    // SignInHubActivity reads errorCode. Internal callers consume the common Status.
+    if (!status.isSuccess) {
+        val code = if (status.isCanceled) GoogleSignInStatusCodes.SIGN_IN_CANCELLED else status.statusCode
+        putExtra(AuthConstants.ERROR_CODE, code)
+    }
+    putExtra(AuthConstants.GOOGLE_SIGN_IN_STATUS, status)
+    putExtra(AuthConstants.STATUS, SafeParcelableSerializer.serializeToBytes(status))
+}
+
 /**
  * TODO: Get privacy policy / terms of service links via
  *       https://clientauthconfig.googleapis.com/google.identity.clientauthconfig.v1.ClientAuthConfig/GetDisplayBrand
@@ -59,8 +70,8 @@ class AuthSignInActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setResult(RESULT_CANCELED)
-
+        // Back and outside taps can finish this dialog without calling finishResult.
+        setResult(RESULT_CANCELED, signInResultIntent(Status.CANCELED))
 
         val packageName = config?.packageName
         if (packageName == null || (packageName != callingActivity?.packageName && callingActivity?.packageName != this.packageName))
@@ -187,11 +198,8 @@ class AuthSignInActivity : AppCompatActivity() {
     }
 
     private fun finishResult(statusCode: Int, message: String? = null, account: Account? = null, googleSignInAccount: GoogleSignInAccount? = null, accessToken: String? = null) {
-        val data = Intent()
-        if (statusCode != CommonStatusCodes.SUCCESS) data.putExtra(AuthConstants.ERROR_CODE, statusCode)
-        data.putExtra(AuthConstants.GOOGLE_SIGN_IN_STATUS, Status(statusCode, message))
+        val data = signInResultIntent(Status(statusCode, message))
         data.putExtra(AuthConstants.GOOGLE_SIGN_IN_ACCOUNT, googleSignInAccount)
-        val bundle = Bundle()
         if (googleSignInAccount != null) {
             val authorizationResult = AuthorizationResult(
                 googleSignInAccount.serverAuthCode,
@@ -220,13 +228,8 @@ class AuthSignInActivity : AppCompatActivity() {
                 googleSignInAccount.idToken,
                 null, null
             )
-            val credentialToBytes = SafeParcelableSerializer.serializeToBytes(credential)
-            bundle.putByteArray(AuthConstants.SIGN_IN_CREDENTIAL, credentialToBytes)
-            bundle.putByteArray(AuthConstants.STATUS, SafeParcelableSerializer.serializeToBytes(Status.SUCCESS))
-        } else {
-            bundle.putByteArray(AuthConstants.STATUS, SafeParcelableSerializer.serializeToBytes(Status(statusCode, message)))
+            data.putExtra(AuthConstants.SIGN_IN_CREDENTIAL, SafeParcelableSerializer.serializeToBytes(credential))
         }
-        data.putExtras(bundle)
         Log.d(TAG, "Sign-in result code: $statusCode")
         setResult(RESULT_OK, data)
         finish()
@@ -235,7 +238,8 @@ class AuthSignInActivity : AppCompatActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_CODE_ADD_ACCOUNT) {
-            val accountManager = getSystemService<AccountManager>() ?: return finish()
+            val accountManager = getSystemService<AccountManager>()
+                ?: return finishResult(CommonStatusCodes.INTERNAL_ERROR, "No account manager")
             val accounts = accountManager.getAccountsByType(DEFAULT_ACCOUNT_TYPE)
             if (accounts.isNotEmpty()) {
                 initView(config?.packageName ?: return finishResult(CommonStatusCodes.DEVELOPER_ERROR))
