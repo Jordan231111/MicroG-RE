@@ -168,7 +168,7 @@ public abstract class AbstractAboutFragment extends Fragment {
         // Official links.
         bindLink(aboutRoot, R.id.morphe_donate, URL_WEBSITE + "/donate");
         bindLink(aboutRoot, R.id.morphe_website, URL_WEBSITE);
-        bindLink(aboutRoot, R.id.morphe_github, "https://github.com/MorpheApp");
+        bindLink(aboutRoot, R.id.morphe_github, "https://github.com/Jordan231111/MicroG-RE");
         bindLink(aboutRoot, R.id.morphe_reddit, "https://reddit.com/r/MorpheApp");
         bindLink(aboutRoot, R.id.morphe_translations, URL_WEBSITE + "/translate");
         aboutRoot.findViewById(R.id.morphe_contributors).setOnClickListener(v -> openContributors());
@@ -249,7 +249,7 @@ public abstract class AbstractAboutFragment extends Fragment {
 
     /** Shows who contributed. The app module lists them in the app; by default, the web page. */
     protected void openContributors() {
-        openUrl("https://github.com/MorpheApp/morphe-microg/graphs/contributors");
+        openUrl("https://github.com/Jordan231111/MicroG-RE/graphs/contributors");
     }
 
     /** Shows who supports Morphe. The app module lists them in the app; by default, the web page. */

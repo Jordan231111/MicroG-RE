@@ -19,10 +19,17 @@ DOWNLOAD_BASE="https://github.com/${REPOSITORY}/releases/download/${VERSION}"
 ASSETS="[]"
 for APK in "$@"; do
   NAME=$(basename "$APK")
-  SIZE=$(stat -c %s "$APK")
+  SIZE=$(wc -c < "$APK")
   ASSETS=$(jq -c --arg name "$NAME" --arg url "$DOWNLOAD_BASE/$NAME" --argjson size "$SIZE" \
     '. + [{name: $name, download_url: $url, size: $size}]' <<< "$ASSETS")
 done
+
+# Never replace either feed with an incomplete or mislabeled set of APKs.
+jq -e --arg base "microg-$VERSION" '
+  (map(.name) | sort) == (["", "-noicon", "-icon-arm64-v8a", "-icon-armeabi-v7a",
+    "-noicon-arm64-v8a", "-noicon-armeabi-v7a"] | map($base + . + ".apk") | sort)
+  and all(.[]; .size > 0)
+' <<< "$ASSETS" >/dev/null || { echo "Expected all six MicroG RE variants for $VERSION" >&2; exit 1; }
 
 # Same fields as the Morphe Manager app-release.json, plus every APK of the release so each
 # MicroG variant can update to the same variant.
@@ -52,7 +59,7 @@ done
 
 cp "$RELEASE_JSON" app-release.json
 git add "$RELEASE_JSON" app-release.json
-git commit -m "chore: Publish release $VERSION [skip ci]"
+git commit -m "chore: Publish release $VERSION [skip ci]" -- "$RELEASE_JSON" app-release.json
 
 # The version bump was pushed moments ago, so rebase once if the branch moved since.
 if ! git push origin "HEAD:refs/heads/$BRANCH"; then

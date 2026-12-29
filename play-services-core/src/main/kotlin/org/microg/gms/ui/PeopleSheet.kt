@@ -123,8 +123,9 @@ object PeopleSheet {
     /** A project credited by a link to the people who wrote it, going by its initial. */
     private class Project(val name: String, val organization: String, val url: String)
 
-    private val currentProject = Project("Morphe MicroG", "MorpheApp", "https://github.com/MorpheApp/morphe-microg/graphs/contributors")
+    private val currentProject = Project("MicroG RE", "Jordan231111", "https://github.com/Jordan231111/MicroG-RE/graphs/contributors")
     private val priorProjects = listOf(
+        Project("Morphe MicroG", "MorpheApp", "https://github.com/MorpheApp/morphe-microg/graphs/contributors"),
         Project("microG", "microg", "https://github.com/microg/GmsCore/graphs/contributors"),
         Project("ReVanced", "ReVanced", "https://github.com/ReVanced/GmsCore/graphs/contributors"),
     )
@@ -332,7 +333,7 @@ object PeopleSheet {
             when (list) {
                 PeopleList.CONTRIBUTORS -> if (loaded != null || unavailable) {
                     // Not ahead of the list: people arriving above would push it out of view
-                    if (persons.isEmpty()) items += currentProject.toRow(0, 1)
+                    items += currentProject.toRow(0, 1)
                     items += Item.Section("prior", R.string.people_prior_development, R.drawable.ic_history)
                     priorProjects.forEachIndexed { index, project -> items += project.toRow(index, priorProjects.size) }
                 }
