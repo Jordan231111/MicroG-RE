@@ -13,12 +13,23 @@ import android.accounts.OperationCanceledException
 import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
+import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.zip.GZIPInputStream
+// RE changes start
+import java.util.Locale
+// RE changes end
+import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
+import okhttp3.Dns
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+// RE changes start
+import org.microg.gms.checkin.LastCheckinInfo
+// RE changes end
 import org.microg.gms.profile.Build
+import org.microg.gms.profile.ProfileManager
 import androidx.core.content.edit
 import com.google.android.gms.BuildConfig
 
@@ -50,8 +61,25 @@ internal class PhenotypeSyncClient(private val context: Context) {
             }
         }
 
-        private const val CONNECT_TIMEOUT = 30000
-        private const val READ_TIMEOUT = 60000
+        private const val TOKEN_TIMEOUT_SECONDS = 10L
+
+        /**
+         * Limits the time of the whole request, because the device stays awake for it. HttpURLConnection cannot do
+         * that: it tries every address of the host in turn, each with the full timeout, which adds up to minutes
+         * on a network that blocks Google.
+         */
+        private val httpClient by lazy {
+            OkHttpClient.Builder()
+                .dns(object : Dns {
+                    // Two addresses of each IP version. If these do not answer, the others are most likely blocked too.
+                    override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname)
+                        .groupBy { it.javaClass }.values.flatMap { it.take(2) }
+                })
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(60, TimeUnit.SECONDS)
+                .build()
+        }
 
         private const val USER_AGENT_FORMAT = "GoogleAuth/1.4 (%s %s); gzip"
     }
@@ -83,7 +111,9 @@ internal class PhenotypeSyncClient(private val context: Context) {
             if (name.isEmpty()) continue
             val account = available.find { it.name == name }
             val token = if (account == null) null else try {
-                manager.blockingGetAuthToken(account, AUTH_SCOPE, false)
+                // Like blockingGetAuthToken(), which has no timeout
+                manager.getAuthToken(account, AUTH_SCOPE, null, false, null, null)
+                    .getResult(TOKEN_TIMEOUT_SECONDS, TimeUnit.SECONDS)?.getString(AccountManager.KEY_AUTHTOKEN)
             } catch (_: IOException) {
                 Log.w(TAG, "Account credential temporarily unavailable")
                 null
@@ -91,7 +121,7 @@ internal class PhenotypeSyncClient(private val context: Context) {
                 Log.w(TAG, "Account credential unavailable")
                 null
             } catch (_: OperationCanceledException) {
-                Log.w(TAG, "Account credential request canceled")
+                Log.w(TAG, "Account credential request canceled or timed out")
                 null
             }
             if (token.isNullOrEmpty()) unavailable++ else credentials[requireNotNull(account)] = token
@@ -122,41 +152,27 @@ internal class PhenotypeSyncClient(private val context: Context) {
     ): SyncResult {
         val fetchReason = request.fetchReason?.value ?: FetchReason.UNSPECIFIED.value
         val apiVersion = request.apiVersion ?: 0
-        val url = "$PRIMARY_URL?r=$fetchReason&c=$apiVersion"
+        val body = ByteArrayOutputStream()
+        GZIPOutputStream(body).use { it.write(request.encode()) }
 
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doInput = true
-                doOutput = true
-                connectTimeout = CONNECT_TIMEOUT
-                readTimeout = READ_TIMEOUT
+        val httpRequest = Request.Builder()
+            .url("$PRIMARY_URL?r=$fetchReason&c=$apiVersion")
+            .header("Content-Encoding", "gzip")
+            .header("User-Agent", USER_AGENT_FORMAT.format(Build.DEVICE, Build.ID))
+            .apply { if (authToken.isNotEmpty()) header("Authorization", "Bearer $authToken") }
+            .post(body.toByteArray().toRequestBody("application/x-protobuf".toMediaType()))
+            .build()
 
-                setRequestProperty("Content-Type", "application/x-protobuf")
-                setRequestProperty("Content-Encoding", "gzip")
-                setRequestProperty("Accept-Encoding", "gzip")
-                setRequestProperty("User-Agent", USER_AGENT_FORMAT.format(Build.DEVICE, Build.ID))
-
-                if (authToken.isNotEmpty()) {
-                    setRequestProperty("Authorization", "Bearer $authToken")
-                }
-            }
-
-            GZIPOutputStream(connection.outputStream).use { it.write(request.encode()) }
-
-            val responseCode = connection.responseCode
+        httpClient.newCall(httpRequest).execute().use { httpResponse ->
+            val responseCode = httpResponse.code
             Log.d(TAG, "Response code: $responseCode")
-            val retryAfter = connection.getHeaderField("Retry-After")?.toIntOrNull() ?: 0
+            val retryAfter = httpResponse.header("Retry-After")?.toIntOrNull() ?: 0
 
             if (responseCode !in 200..299) {
                 return SyncResult(null, retryAfter, responseCode)
             }
 
-            val input = connection.inputStream.let {
-                if (connection.contentEncoding?.equals("gzip", ignoreCase = true) == true) GZIPInputStream(it) else it
-            }
-            val response = input.use { SyncResponse.ADAPTER.decode(it) }
+            val response = SyncResponse.ADAPTER.decode(httpResponse.body!!.source())
             updatePseudonymousId(request.clientInfo?.deviceState, response.deviceState)
 
             return SyncResult(
@@ -164,9 +180,6 @@ internal class PhenotypeSyncClient(private val context: Context) {
                 retryDelaySeconds = retryAfter,
                 httpStatusCode = responseCode
             )
-
-        } finally {
-            connection?.disconnect()
         }
     }
 
@@ -174,33 +187,30 @@ internal class PhenotypeSyncClient(private val context: Context) {
         packages: List<PackageInfo>, fetchReason: FetchReason,
         users: List<String>
     ): PhenotypeDatabase.SyncRequestSnapshot {
-        val abiList = if (android.os.Build.VERSION.SDK_INT >= 21) {
-            android.os.Build.SUPPORTED_ABIS.joinToString(",")
-        } else {
-            listOfNotNull(android.os.Build.CPU_ABI, android.os.Build.CPU_ABI2)
-                .filter { it.isNotEmpty() }
-                .joinToString(",")
-        }
-        val deviceConfig = PhenotypeDeviceConfig.Builder()
-            .sdkVersion(android.os.Build.VERSION.SDK_INT.toLong())
-            .buildType(getBuildType())
-            .manufacturer(Build.MANUFACTURER)
-            .model(Build.MODEL)
-            .product(Build.PRODUCT)
-            .brand(Build.BRAND)
-            .device(Build.DEVICE)
-            .hardware(Build.HARDWARE)
-            .board(Build.BOARD)
-            .radio(Build.RADIO)
-            .bootloader(Build.BOOTLOADER)
-            .fingerprint(Build.FINGERPRINT)
-            .buildId(Build.ID)
-            .buildDisplay(Build.DISPLAY)
-            .sdkVersionStr(android.os.Build.VERSION.SDK_INT.toString())
-            .abiList(abiList)
-            .gmsVersionCode(getGmsVersionCode())
-            .playEnabled(true)
-            .build()
+        // RE changes start
+        ProfileManager.ensureInitialized(context)
+        val androidId = LastCheckinInfo.read(context).androidId
+        val locale = Locale.getDefault()
+        val deviceConfig = PhenotypeDeviceConfig.Builder().apply {
+            if (androidId != 0L) androidId(androidId)
+            sdkVersion(android.os.Build.VERSION.SDK_INT)
+            model(Build.MODEL)
+            product(Build.PRODUCT)
+            buildId(Build.ID)
+            applicationBuild("0") // Play Services sends 0 here, its version is in gmsVersionCode
+            hardware(Build.HARDWARE)
+            device(Build.DEVICE)
+            localeLanguage(locale.language)
+            localeCountry(locale.country)
+            manufacturer(Build.MANUFACTURER)
+            brand(Build.BRAND)
+            board(Build.BOARD)
+            radio(Build.RADIO)
+            fingerprint(Build.FINGERPRINT)
+            gmsVersionCode(getGmsVersionCode())
+            buildType(Build.TYPE)
+        }.build()
+        // RE changes end
 
         val syncInfo = SyncInfo.Builder()
             .syncType(4)
@@ -247,13 +257,6 @@ internal class PhenotypeSyncClient(private val context: Context) {
         val configPackageName: String,
         val version: Long
     )
-
-    private fun getBuildType(): Int = when (android.os.Build.TYPE) {
-        "user" -> 1
-        "userdebug" -> 2
-        "eng" -> 3
-        else -> 1
-    }
 
     private fun getGmsVersionCode(): Int {
         return try {

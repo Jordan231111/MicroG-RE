@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2026 Morphe.
- * https://github.com/MorpheApp/MicroG-RE/pull/230
+ * https://github.com/MorpheApp/morphe-microg/pull/230
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,6 +22,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import org.microg.gms.ui.LegacyMicroGDialog
 import java.util.concurrent.TimeUnit
 
 /**
@@ -57,13 +58,20 @@ object UpdateCheckScheduler {
         )
     }
 
+    /** Runs the update check in the background now, which shows a notification if there is an update. */
+    fun checkNow(context: Context) {
+        context.sendBroadcast(checkIntent(context))
+    }
+
+    private fun checkIntent(context: Context) =
+        Intent(context, UpdateCheckReceiver::class.java).setAction(ACTION_CHECK)
+
     /** Returns null only with [PendingIntent.FLAG_NO_CREATE], when there is no pending intent yet. */
     private fun findPendingIntent(context: Context, flag: Int): PendingIntent? {
-        val intent = Intent(context, UpdateCheckReceiver::class.java).setAction(ACTION_CHECK)
         return PendingIntent.getBroadcast(
             context,
             REQUEST_CODE,
-            intent,
+            checkIntent(context),
             flag or PendingIntent.FLAG_IMMUTABLE
         )
     }
@@ -87,6 +95,7 @@ class UpdateCheckReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         Thread {
             try {
+                LegacyMicroGDialog.notifyIfUnused(context)
                 val noiconVariant =
                     context.resources.getBoolean(com.google.android.gms.R.bool.hide_launcher_icon_available)
                 val includePrerelease = AppUpdater.includePrerelease(context)

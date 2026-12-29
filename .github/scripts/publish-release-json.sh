@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes app-release.json for a release that was just published and pushes it to the branch.
+# Writes microg-release.json for a release that was just published and pushes it to the branch.
 # MicroG and Morphe patches read this file from raw.githubusercontent.com to check for updates,
 # which needs no GitHub API calls and so is never rate limited.
 #
@@ -10,9 +10,10 @@ VERSION="$1"
 NOTES_FILE="$2"
 shift 2
 
-RELEASE_JSON="app-release.json"
+# This fork retains the original package and signer. Publish the same release to 7.x and 8.x.
+RELEASE_JSON="microg-release.json"
 BRANCH="${GITHUB_REF_NAME:-$(git rev-parse --abbrev-ref HEAD)}"
-REPOSITORY="${GITHUB_REPOSITORY:-MorpheApp/MicroG-RE}"
+REPOSITORY="${GITHUB_REPOSITORY:-Jordan231111/MicroG-RE}"
 DOWNLOAD_BASE="https://github.com/${REPOSITORY}/releases/download/${VERSION}"
 
 ASSETS="[]"
@@ -49,7 +50,8 @@ for URL in $(jq -r '.assets[].download_url' "$RELEASE_JSON"); do
   done
 done
 
-git add "$RELEASE_JSON"
+cp "$RELEASE_JSON" app-release.json
+git add "$RELEASE_JSON" app-release.json
 git commit -m "chore: Publish release $VERSION [skip ci]"
 
 # The version bump was pushed moments ago, so rebase once if the branch moved since.

@@ -36,7 +36,6 @@ import androidx.preference.PreferenceFragmentCompat
 import com.google.android.gms.R
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.snackbar.Snackbar
@@ -45,6 +44,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.microg.gms.account.AccountPreference
+import org.microg.gms.accountaction.FamilyLink
+import org.microg.gms.accountaction.FamilyLinkActivity
 import org.microg.gms.auth.AuthConstants
 import org.microg.gms.auth.login.LoginActivity
 import org.microg.gms.backup.AccountBackup
@@ -65,6 +66,9 @@ class AccountsFragment : PreferenceFragmentCompat() {
     private lateinit var exportAccountsLauncher: ActivityResultLauncher<String>
     private lateinit var importAccountsLauncher: ActivityResultLauncher<Array<String>>
     private var shownAccounts: List<String>? = null
+    // RE changes start
+    private var shownPendingAccounts: List<Account> = emptyList()
+    // RE changes end
 
     private fun getDisplayName(account: Account): String? =
         PeopleManager.getDisplayName(requireContext(), account.name)?.takeIf { it.isNotBlank() }
@@ -149,7 +153,7 @@ class AccountsFragment : PreferenceFragmentCompat() {
     }
 
     private fun showExportWarningDialog() {
-        MaterialAlertDialogBuilder(requireContext())
+        requireContext().buildAlertDialog()
             .setTitle(R.string.pref_accounts_backup_warning_title)
             .setMessage(R.string.pref_accounts_backup_warning_message)
             .setPositiveButton(R.string.button_backup_accounts) { _, _ ->
@@ -201,7 +205,11 @@ class AccountsFragment : PreferenceFragmentCompat() {
         val category = findPreference<PreferenceCategory>(KEY_CURRENT_ACCOUNTS) ?: return
         // Rebuilt only when they changed: rebuilt the same, the list still faded the rows out and in
         val names = accounts.map { it.name }
-        if (names == shownAccounts) return
+        // RE changes start
+        val pendingAccounts = accounts.filter { FamilyLink.isConfirmationPending(context, it) }
+        if (names == shownAccounts && pendingAccounts == shownPendingAccounts) return
+        shownPendingAccounts = pendingAccounts
+        // RE changes end
         shownAccounts = names
         category.removeAll()
         // Without accounts, the settings head the page: right under the title, as the accounts
@@ -240,11 +248,28 @@ class AccountsFragment : PreferenceFragmentCompat() {
                         PeopleManager.getOwnerAvatarBitmap(context, account.name, true)
                     }
                     if (hdPhoto != null) {
+                        // The name of a copied or imported account is loaded together with its avatar
+                        preference.title = getDisplayName(account) ?: account.name
                         preference.accountAvatar = getCircleDrawable(hdPhoto)
                     }
                 }
             }
         }
+
+        // RE changes start
+        // Users who turned off notifications can still confirm Family Link supervision here.
+        pendingAccounts.forEachIndexed { index, account ->
+            val preference = Preference(context).apply {
+                order = accounts.size + index
+                layoutResource = R.layout.preference_material_single
+                setIcon(R.drawable.ic_manage_accounts)
+                setTitle(R.string.auth_family_link_title)
+                summary = account.name
+                intent = FamilyLinkActivity.createIntent(context, account)
+            }
+            category.addPreference(preference)
+        }
+        // RE changes end
     }
 
     private fun showRemovalDialog(account: Account) {
@@ -269,7 +294,7 @@ class AccountsFragment : PreferenceFragmentCompat() {
             }
         }
 
-        val dialog = MaterialAlertDialogBuilder(requireContext()).setView(dialogView).create()
+        val dialog = requireContext().buildAlertDialog().setView(dialogView).create()
         buttonRemove.setOnClickListener {
             removeAccount(account)
             dialog.dismiss()

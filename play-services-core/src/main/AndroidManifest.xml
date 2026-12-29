@@ -188,6 +188,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- // RE changes start -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- // RE changes end -->
     <uses-permission
         android:name="android.permission.CHANGE_DEVICE_IDLE_TEMP_WHITELIST"
         tools:ignore="ProtectedPermissions" />
@@ -226,8 +229,8 @@
         android:forceQueryable="true"
         android:fullBackupContent="@xml/backup_rules"
         android:fullBackupOnly="true"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:icon="@drawable/ic_launcher"
+        android:roundIcon="@drawable/ic_launcher_round"
         android:label="${appLabel}"
         android:localeConfig="@xml/locales_config"
         android:multiArch="true"
@@ -244,7 +247,7 @@
              for Google's servers: our release/debug signatures differ from Google's key.
              PackageSpoofUtils reads this exact name (BASE_PACKAGE_NAME.android.gms...). -->
         <meta-data
-            android:name="app.revanced.android.gms.SPOOFED_PACKAGE_SIGNATURE"
+            android:name="${basePackageName}.android.gms.SPOOFED_PACKAGE_SIGNATURE"
             android:value="38918a453d07199354f8b19af05ec6562ced5788" />
 
         <!-- Provision -->
@@ -409,10 +412,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- // RE changes start -->
         <service
             android:name="org.microg.gms.gcm.McsService"
-            android:foregroundServiceType="dataSync"
+            android:foregroundServiceType="remoteMessaging"
             android:process=":persistent" />
+        <!-- // RE changes end -->
 
         <service
             android:name="org.microg.gms.gcm.GcmInGmsService"
@@ -506,6 +511,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </service>
+
+        <!-- // RE changes start -->
+        <service
+            android:name="org.microg.gms.mdisync.MdiSyncService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.mdisync.service.START" />
+                <action android:name="${basePackageName}.android.gms.mdisync.service.START" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+        <!-- // RE changes end -->
 
         <service
             android:name="org.microg.gms.people.ContactSyncService"
@@ -672,6 +690,18 @@
             </intent-filter>
         </service>
 
+        <!-- // RE changes start -->
+        <service
+            android:name="org.microg.gms.auth.aang.GoogleAuthAangService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.auth.aang.events.services.START" />
+                <action android:name="${basePackageName}.android.gms.auth.aang.events.services.START" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+        <!-- // RE changes end -->
+
         <service
             android:name="org.microg.gms.auth.appcert.AppCertService"
             android:exported="true">
@@ -796,6 +826,14 @@
             android:configChanges="keyboardHidden|keyboard|orientation|screenSize"
             android:theme="@style/Theme.App.Dialog"/>
 
+        <!-- // RE changes start -->
+        <activity
+            android:name="org.microg.gms.accountaction.FamilyLinkActivity"
+            android:exported="false"
+            android:process=":ui"
+            android:theme="@style/Theme.App.Dialog"/>
+        <!-- // RE changes end -->
+
         <activity
             android:name="org.microg.gms.accountaction.AccountActionActivity"
             android:exported="true"
@@ -832,7 +870,7 @@
         <service
             android:name="com.google.android.gms.auth.api.credentials.credman.service.GoogleIdService"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_launcher"
             android:label="@string/morphe_sign_in_with_google_microg_label"
             android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE"
             tools:targetApi="34">
@@ -956,10 +994,10 @@
         <activity
             android:name="org.microg.gms.ui.MainSettingsActivity"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_launcher"
             android:label="@string/gms_settings_name"
             android:process=":ui"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:roundIcon="@drawable/ic_launcher_round"
             android:taskAffinity="org.microg.gms.settings">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -995,9 +1033,9 @@
             android:name="org.microg.gms.ui.SettingsActivityLauncher"
             android:enabled="${launcherIconEnabled}"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_launcher"
             android:label="@string/gms_app_name"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:roundIcon="@drawable/ic_launcher_round"
             android:targetActivity="org.microg.gms.ui.MainSettingsActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -1035,17 +1073,17 @@
 
         <activity
             android:name="org.microg.gms.ui.SettingsDashboardActivity"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_launcher"
             android:label="Legacy microG Settings"
             android:process=":ui"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:roundIcon="@drawable/ic_launcher_round"
             android:taskAffinity="org.microg.gms.settings" />
 
         <!-- microG Settings embedded in System Settings on SDK 23 and newer -->
         <activity-alias
             android:name="org.microg.gms.ui.SettingsActivityLink"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_launcher"
             android:label="@string/gms_settings_name"
             android:targetActivity="org.microg.gms.ui.MainSettingsActivity">
             <intent-filter>
@@ -1465,6 +1503,18 @@
             </intent-filter>
         </service>
 
+        <!-- // RE changes start -->
+        <service
+            android:name="org.microg.gms.mobstore.MobStoreFileService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${basePackageName}.android.mobstore.service.START" />
+                <action android:name="com.google.android.mobstore.service.START" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+        <!-- // RE changes end -->
+
         <service android:name=".semanticlocation.SemanticLocationService" android:exported="true">
             <intent-filter>
                 <action android:name="${basePackageName}.android.gms.semanticlocation.service.START_ODLH" />
@@ -1608,6 +1658,17 @@
             </intent-filter>
         </service>
 
+        <!-- // RE changes start -->
+        <service
+            android:name="org.microg.gms.inappreach.InAppReachService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.inappreach.service.START" />
+                <action android:name="${basePackageName}.android.gms.inappreach.service.START" />
+            </intent-filter>
+        </service>
+        <!-- // RE changes end -->
+
         <service
             android:name="org.microg.gms.DummyService"
             android:exported="true">
@@ -1678,7 +1739,9 @@
                 <action android:name="${basePackageName}.android.gms.herrevad.services.LightweightNetworkQualityAndroidService.START" />
                 <action android:name="com.google.android.gms.identity.service.BIND" />
                 <action android:name="${basePackageName}.android.gms.identity.service.BIND" />
-                <action android:name="${basePackageName}.android.gms.inappreach.service.START" />
+                <!-- // RE changes start -->
+                <!-- <action android:name="${basePackageName}.android.gms.inappreach.service.START" /> -->
+                <!-- // RE changes end -->
                 <action android:name="${basePackageName}.android.gms.instantapps.START" />
                 <action android:name="${basePackageName}.android.gms.kids.service.START" />
                 <action android:name="${basePackageName}.android.gms.learning.internal.dynamitesupport.START" />
@@ -1757,7 +1820,9 @@
                 <action android:name="${basePackageName}.android.mdd.service.START" />
                 <action android:name="${basePackageName}.android.mdh.service.START" />
                 <action android:name="${basePackageName}.android.mdh.service.listener.START" />
-                <action android:name="${basePackageName}.android.mobstore.service.START" />
+                <!-- // RE changes start -->
+                <!-- <action android:name="${basePackageName}.android.mobstore.service.START" /> -->
+                <!-- // RE changes end -->
 
                 <action
                     android:name="${basePackageName}.android.gms.wearable.BIND_LISTENER"
