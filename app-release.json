@@ -1,38 +1,38 @@
 {
-  "created_at": "2026-12-25T06:01:39",
-  "description": "**Full Changelog**: https://github.com/Jordan231111/MicroG-RE/compare/7.6.3...7.6.4\n",
-  "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/7.6.4/microg-7.6.4.apk",
-  "version": "7.6.4",
+  "created_at": "2026-12-29T22:47:35",
+  "description": "## Upgrading from 7.x\n\nInstall the matching MicroG RE APK over the existing Workshop companion. This fork keeps `app.revanced.android.gms`, the existing account type and the shared signing certificate. No uninstall or host rebuild is needed. The official Morphe MicroG 8.x app uses a different package.\n\n## Changes\n\n- Integrates [upstream 8.0.1](https://github.com/MorpheApp/morphe-microg/commit/e409931916c10a5a0ed7bf34b0d2b9015c5ca367), [8.0.2-dev.11](https://github.com/MorpheApp/morphe-microg/commit/6ec6efb3e5fd91466b1c1fe207569e57c25be93d) and updated translations.\n- Includes account consent and Family Link fixes, a passkey QR crash fix, messaging and location fixes, map rendering improvements and support for additional Google services.\n- Keeps the fork’s Google sign-in and Play Games changes. The updater preserves the selected APK variant and uses this repository for both automatic and manual downloads.\n- Excludes the upstream-only token API, proprietary native token libraries and Morphe branding.\n\nFor the Workshop, use **microg-8.0.2-icon-arm64-v8a.apk**. The universal and ARMv7 editions are also available with and without a launcher icon.\n\n[Full changelog](https://github.com/Jordan231111/MicroG-RE/compare/7.6.4...8.0.2)\n",
+  "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.2/microg-8.0.2.apk",
+  "version": "8.0.2",
   "assets": [
     {
-      "name": "microg-7.6.4-icon-arm64-v8a.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/7.6.4/microg-7.6.4-icon-arm64-v8a.apk",
-      "size": 46945151
+      "name": "microg-8.0.2-icon-arm64-v8a.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.2/microg-8.0.2-icon-arm64-v8a.apk",
+      "size": 47031224
     },
     {
-      "name": "microg-7.6.4-icon-armeabi-v7a.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/7.6.4/microg-7.6.4-icon-armeabi-v7a.apk",
-      "size": 44369381
+      "name": "microg-8.0.2-icon-armeabi-v7a.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.2/microg-8.0.2-icon-armeabi-v7a.apk",
+      "size": 44455422
     },
     {
-      "name": "microg-7.6.4-noicon-arm64-v8a.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/7.6.4/microg-7.6.4-noicon-arm64-v8a.apk",
-      "size": 46945149
+      "name": "microg-8.0.2-noicon-arm64-v8a.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.2/microg-8.0.2-noicon-arm64-v8a.apk",
+      "size": 47031235
     },
     {
-      "name": "microg-7.6.4-noicon-armeabi-v7a.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/7.6.4/microg-7.6.4-noicon-armeabi-v7a.apk",
-      "size": 44369379
+      "name": "microg-8.0.2-noicon-armeabi-v7a.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.2/microg-8.0.2-noicon-armeabi-v7a.apk",
+      "size": 44455432
     },
     {
-      "name": "microg-7.6.4-noicon.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/7.6.4/microg-7.6.4-noicon.apk",
-      "size": 115751729
+      "name": "microg-8.0.2-noicon.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.2/microg-8.0.2-noicon.apk",
+      "size": 115837850
     },
     {
-      "name": "microg-7.6.4.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/7.6.4/microg-7.6.4.apk",
-      "size": 115751726
+      "name": "microg-8.0.2.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.2/microg-8.0.2.apk",
+      "size": 115837846
     }
   ]
 }
