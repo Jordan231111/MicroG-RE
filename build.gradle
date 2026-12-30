@@ -40,7 +40,7 @@ buildscript {
 
     ext.androidBuildGradleVersion = '8.13.2'
 
-    ext.androidBuildVersionTools = '35.0.0'
+    ext.androidBuildVersionTools = '37.0.0'
 
     ext.androidMinSdk = 21
     ext.androidTargetSdk = 34
@@ -105,8 +105,8 @@ if (!ignoreGit) {
 }
 
 // RE specific version name and code
-def ourGmsVersionCode = 255070367
-def ourGmsVersionName = "8.0.3"
+def ourGmsVersionCode = 255070368
+def ourGmsVersionName = "8.0.4"
 def ourVendingVersionCode = ourGmsVersionCode
 def ourVendingVersionName = ourGmsVersionName
 
