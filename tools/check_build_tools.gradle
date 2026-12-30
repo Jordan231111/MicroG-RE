@@ -1,0 +1,18 @@
+// Check effective Android plugin configuration, including implicit module defaults.
+// Run as an init script with --no-configuration-cache before assembling a release.
+gradle.projectsEvaluated {
+    def expected = gradle.rootProject.property('androidBuildVersionTools').toString()
+    def versions = [:]
+    gradle.rootProject.allprojects.each { project ->
+        if (project.pluginManager.hasPlugin('com.android.application') ||
+                project.pluginManager.hasPlugin('com.android.library')) {
+            versions[project.path] = project.extensions.getByName('android').buildToolsVersion
+        }
+    }
+    if (versions.isEmpty()) throw new GradleException('No Android modules were checked')
+    def mismatches = versions.findAll { path, version -> version != expected }
+    if (!mismatches.isEmpty()) {
+        throw new GradleException("Expected Build Tools $expected for every Android module, found $mismatches")
+    }
+    logger.lifecycle("Verified Build Tools {} across {} Android modules", expected, versions.size())
+}

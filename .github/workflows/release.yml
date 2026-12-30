@@ -146,6 +146,9 @@ jobs:
           TEMPLATE_CERT_SHA256: ${{ vars.TEMPLATE_CERT_SHA256 }}
         run: python3 tools/setup_shared_signing.py
 
+      - name: Verify Build Tools for every Android module
+        run: ./gradlew --no-daemon --no-configuration-cache --console=plain -I tools/check_build_tools.gradle help
+
       - name: "Build universal icon APK"
         run: |
           rm -f play-services-core/build/outputs/apk/default/release/*.apk

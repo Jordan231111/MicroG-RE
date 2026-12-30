@@ -72,6 +72,9 @@ jobs:
           TEMPLATE_CERT_SHA256: ${{ vars.TEMPLATE_CERT_SHA256 }}
         run: python3 tools/setup_shared_signing.py
 
+      - name: Verify Build Tools for every Android module
+        run: "./gradlew ${{ github.event_name == 'pull_request' && '-Ptemplate.localTestSigning=true' || '' }} --no-configuration-cache --console=plain -I tools/check_build_tools.gradle help"
+
       - name: "Execute Gradle assemble"
         run: "./gradlew ${{ github.event_name == 'pull_request' && '-Ptemplate.localTestSigning=true' || '' }} assemble${{ matrix.target }}"
 
