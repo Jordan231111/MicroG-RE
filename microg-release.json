@@ -1,38 +1,38 @@
 {
-  "created_at": "2026-12-30T00:26:00",
-  "description": "## Package migration\n\nThis release uses the upstream package `app.morphe.android.gms` and account type `app.morphe`. It installs alongside the previous `app.revanced.android.gms` companion.\n\nOpen Morphe MicroG once to import accounts and settings from the previous Workshop build. Install the updated game bundles from [Workshop](https://verify-ae-modmenu.vercel.app/). Keep the previous companion until any other apps using it have been updated.\n\nThe APKs use the existing Workshop signing certificate. Use this distribution with the Workshop bundles.\n\n## Upstream integration\n\n- Merges the complete upstream history through [8.0.2-dev.11 and translations](https://github.com/MorpheApp/morphe-microg/commit/dd82cdd5bc1406295880f3bbcc7d7bad50b65639).\n- Includes the upstream native token library for every architecture, both Morphe token services, migration support and artwork.\n- Preserves the Workshop sign-in and Play Games integration and shared signing identity.\n- Migrates the host packaging profiles to version 2 so earlier and newer companion packages cannot be paired accidentally.\n\nThe old `app-release.json` stays on 8.0.2. Current releases use `microg-release.json`.\n\nValidated on MuMu 1 with the existing account and settings migration, authentication and Play Games regression checks, service registration and matching upstream native library bytes.\n\n[Full changelog](https://github.com/Jordan231111/MicroG-RE/compare/8.0.2...8.0.3)\n",
-  "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.3/microg-8.0.3.apk",
-  "version": "8.0.3",
+  "created_at": "2026-12-30T00:52:01",
+  "description": "This release pins Android SDK Build Tools 37.0.0 in the checked-in build configuration and rebuilds all six signed variants.\n\nIt uses `app.morphe.android.gms`, account type `app.morphe` and the existing Workshop signing certificate. Install it over Workshop's 8.0.3 companion. The v2 game-module interfaces are unchanged.\n\nThe full upstream token services, native libraries and branding remain included. Authentication, Play Games, App Set and fork signing changes are preserved.\n\nFor users migrating from the older `app.revanced.android.gms` package, open the new companion to import accounts and settings and use the updated game bundles from [Workshop](https://verify-ae-modmenu.vercel.app/). Keep the old companion until the apps that use it have been updated.\n\nThe known 16 KB limitation in Conscrypt and Cronet remains. The native Morphe token library has 16 KB LOAD alignment. MuMu 1 uses 4 KB pages.\n\n[Full changelog](https://github.com/Jordan231111/MicroG-RE/compare/8.0.3...8.0.4)\n",
+  "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.4/microg-8.0.4.apk",
+  "version": "8.0.4",
   "assets": [
     {
-      "name": "microg-8.0.3-icon-arm64-v8a.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.3/microg-8.0.3-icon-arm64-v8a.apk",
-      "size": 48175338
+      "name": "microg-8.0.4-icon-arm64-v8a.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.4/microg-8.0.4-icon-arm64-v8a.apk",
+      "size": 48176062
     },
     {
-      "name": "microg-8.0.3-icon-armeabi-v7a.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.3/microg-8.0.3-icon-armeabi-v7a.apk",
-      "size": 45573253
+      "name": "microg-8.0.4-icon-armeabi-v7a.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.4/microg-8.0.4-icon-armeabi-v7a.apk",
+      "size": 45573977
     },
     {
-      "name": "microg-8.0.3-noicon-arm64-v8a.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.3/microg-8.0.3-noicon-arm64-v8a.apk",
-      "size": 48175331
+      "name": "microg-8.0.4-noicon-arm64-v8a.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.4/microg-8.0.4-noicon-arm64-v8a.apk",
+      "size": 48176057
     },
     {
-      "name": "microg-8.0.3-noicon-armeabi-v7a.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.3/microg-8.0.3-noicon-armeabi-v7a.apk",
-      "size": 45573253
+      "name": "microg-8.0.4-noicon-armeabi-v7a.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.4/microg-8.0.4-noicon-armeabi-v7a.apk",
+      "size": 45573985
     },
     {
-      "name": "microg-8.0.3-noicon.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.3/microg-8.0.3-noicon.apk",
-      "size": 120067294
+      "name": "microg-8.0.4-noicon.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.4/microg-8.0.4-noicon.apk",
+      "size": 120068025
     },
     {
-      "name": "microg-8.0.3.apk",
-      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.3/microg-8.0.3.apk",
-      "size": 120067304
+      "name": "microg-8.0.4.apk",
+      "download_url": "https://github.com/Jordan231111/MicroG-RE/releases/download/8.0.4/microg-8.0.4.apk",
+      "size": 120068024
     }
   ]
 }
