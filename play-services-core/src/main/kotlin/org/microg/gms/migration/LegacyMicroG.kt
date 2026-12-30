@@ -130,10 +130,9 @@ object LegacyMicroG {
         Section(App.ID, booleans = listOf(App.PURE_BLACK, App.INCLUDE_PRERELEASE)),
     )
 
-    /** In-place upgrades share the old package. Never migrate from or offer to uninstall ourselves. */
+    /** If the old MicroG is installed and signed with the key of this app. */
     fun isInstalled(context: Context): Boolean =
-        context.packageName != PACKAGE_NAME &&
-            context.packageManager.checkSignatures(context.packageName, PACKAGE_NAME) == PackageManager.SIGNATURE_MATCH
+        context.packageManager.checkSignatures(context.packageName, PACKAGE_NAME) == PackageManager.SIGNATURE_MATCH
 
     fun areAccountsMigrated(context: Context): Boolean = marker(context, MARKER_ACCOUNTS).exists()
 

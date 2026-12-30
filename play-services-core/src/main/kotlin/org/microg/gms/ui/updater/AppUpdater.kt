@@ -71,7 +71,7 @@ import java.net.URL
 import java.util.zip.ZipFile
 
 /**
- * In-app updater for MicroG RE.
+ * In-app updater for Morphe MicroG.
  *
  * Checks GitHub for the latest release, prompts the user on launch (or via a notification
  * when running in the background), and can download and install the new APK through the
@@ -108,7 +108,7 @@ object AppUpdater {
     private const val MAX_NOTES_LENGTH = 8000
     private const val DOWNLOAD_DIR = "updater"
     private const val DOWNLOAD_FILE = "microg-update.apk"
-    private const val USER_AGENT = "MicroG-RE-Updater"
+    private const val USER_AGENT = "Morphe-MicroG-Updater"
     private const val WEBSITE_DOWNLOAD_URL = "$RELEASES_URL/latest"
     private const val TIMEOUT_MS = 15000
     private const val ABI_ARM64 = "arm64-v8a"

@@ -10,7 +10,7 @@ VERSION="$1"
 NOTES_FILE="$2"
 shift 2
 
-# This fork retains the original package and signer. Publish the same release to 7.x and 8.x.
+# The new package has its own feed. Keep app-release.json on the final app.revanced release.
 RELEASE_JSON="microg-release.json"
 BRANCH="${GITHUB_REF_NAME:-$(git rev-parse --abbrev-ref HEAD)}"
 REPOSITORY="${GITHUB_REPOSITORY:-Jordan231111/MicroG-RE}"
@@ -29,7 +29,7 @@ jq -e --arg base "microg-$VERSION" '
   (map(.name) | sort) == (["", "-noicon", "-icon-arm64-v8a", "-icon-armeabi-v7a",
     "-noicon-arm64-v8a", "-noicon-armeabi-v7a"] | map($base + . + ".apk") | sort)
   and all(.[]; .size > 0)
-' <<< "$ASSETS" >/dev/null || { echo "Expected all six MicroG RE variants for $VERSION" >&2; exit 1; }
+' <<< "$ASSETS" >/dev/null || { echo "Expected all six Morphe MicroG variants for $VERSION" >&2; exit 1; }
 
 # Same fields as the Morphe Manager app-release.json, plus every APK of the release so each
 # MicroG variant can update to the same variant.
@@ -57,9 +57,8 @@ for URL in $(jq -r '.assets[].download_url' "$RELEASE_JSON"); do
   done
 done
 
-cp "$RELEASE_JSON" app-release.json
-git add "$RELEASE_JSON" app-release.json
-git commit -m "chore: Publish release $VERSION [skip ci]" -- "$RELEASE_JSON" app-release.json
+git add "$RELEASE_JSON"
+git commit -m "chore: Publish release $VERSION [skip ci]" -- "$RELEASE_JSON"
 
 # The version bump was pushed moments ago, so rebase once if the branch moved since.
 if ! git push origin "HEAD:refs/heads/$BRANCH"; then

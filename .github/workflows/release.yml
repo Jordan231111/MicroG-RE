@@ -274,7 +274,7 @@ jobs:
       - name: "Upload APK (universal icon)"
         uses: actions/upload-artifact@v7
         with:
-          name: MicroG-RE
+          name: Morphe-MicroG
           if-no-files-found: error
           archive: false
           path: dist/microg-${{ steps.version.outputs.tag }}.apk
@@ -282,7 +282,7 @@ jobs:
       - name: "Upload APK (ARM64 icon)"
         uses: actions/upload-artifact@v7
         with:
-          name: MicroG-RE-arm64-v8a
+          name: Morphe-MicroG-arm64-v8a
           if-no-files-found: error
           archive: false
           path: dist/microg-${{ steps.version.outputs.tag }}-icon-arm64-v8a.apk
@@ -290,7 +290,7 @@ jobs:
       - name: "Upload APK (ARMv7 icon)"
         uses: actions/upload-artifact@v7
         with:
-          name: MicroG-RE-armeabi-v7a
+          name: Morphe-MicroG-armeabi-v7a
           if-no-files-found: error
           archive: false
           path: dist/microg-${{ steps.version.outputs.tag }}-icon-armeabi-v7a.apk
@@ -298,7 +298,7 @@ jobs:
       - name: "Upload APK (universal noicon)"
         uses: actions/upload-artifact@v7
         with:
-          name: MicroG-RE-noicon
+          name: Morphe-MicroG-noicon
           if-no-files-found: error
           archive: false
           path: dist/microg-${{ steps.version.outputs.tag }}-noicon.apk
@@ -306,7 +306,7 @@ jobs:
       - name: "Upload APK (ARM64 noicon)"
         uses: actions/upload-artifact@v7
         with:
-          name: MicroG-RE-noicon-arm64-v8a
+          name: Morphe-MicroG-noicon-arm64-v8a
           if-no-files-found: error
           archive: false
           path: dist/microg-${{ steps.version.outputs.tag }}-noicon-arm64-v8a.apk
@@ -314,7 +314,7 @@ jobs:
       - name: "Upload APK (ARMv7 noicon)"
         uses: actions/upload-artifact@v7
         with:
-          name: MicroG-RE-noicon-armeabi-v7a
+          name: Morphe-MicroG-noicon-armeabi-v7a
           if-no-files-found: error
           archive: false
           path: dist/microg-${{ steps.version.outputs.tag }}-noicon-armeabi-v7a.apk

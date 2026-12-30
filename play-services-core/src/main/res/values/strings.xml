@@ -4,7 +4,7 @@
   ~ SPDX-License-Identifier: Apache-2.0
   -->
 <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
-    <string name="gms_app_name" translatable="false">MicroG RE</string>
+    <string name="gms_app_name" translatable="false">Morphe MicroG</string>
     <string name="dialog_title_remove_account">Remove account</string>
     <string name="dialog_message_remove_account">"Are you sure you want to remove this account?
 
@@ -618,8 +618,7 @@ Some apps may not be able to register again after this action. You may need to c
     <string name="legacy_microg_in_use_message">Your accounts were copied from the old MicroG v%1$s, but these apps still use it:\n\n%2$s\n\nPatch them again with the latest patches to use the new MicroG. Then the old MicroG can be uninstalled.</string>
     <string name="legacy_microg_uninstall">Uninstall</string>
     <string name="legacy_microg_notification_text">No app appears to use it anymore. Tap to uninstall it.</string>
-    <string name="morphe_sign_in_with_google_microg_label">Sign in with Google via MicroG RE</string>
-    <string name="self_check_resolution_google_credentials">Enable MicroG RE under additional credential providers in your device settings to sign into apps on Android 14 and newer.</string>
+    <string name="morphe_sign_in_with_google_microg_label">Sign in with Google via MicroG</string>
 
     <string name="self_check_patched_app_installed">Running with %1$s</string>
     <string name="self_check_action_download_morphe">Download Morphe</string>
@@ -643,4 +642,5 @@ Install the ARMv7 or Universal APK instead."</string>
     <string name="crash_log_saved_documents">MicroG crash log saved to user documents: %s</string>
     <string name="crash_log_saved">MicroG crash log saved: %s</string>
 
+    <string name="self_check_resolution_google_credentials">Enable Morphe MicroG under additional credential providers in your device settings to sign into apps on Android 14 and newer.</string>
 </resources>

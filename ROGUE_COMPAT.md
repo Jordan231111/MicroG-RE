@@ -1,6 +1,6 @@
 # Play Games integration
 
-Rogue with the Dead uses Play Games achievements and App Set. The companion exposes Play Games and App Set services through the default `app.revanced.android.gms` package. Hosts derive the original publisher certificate and the selected companion certificate during packaging.
+Rogue with the Dead uses Play Games achievements and App Set. The companion exposes Play Games and App Set services through the default `app.morphe.android.gms` package. Hosts derive the original publisher certificate and the selected companion certificate during packaging.
 
 App Set validates the Binder caller on service connection and ID requests. Its app-scoped ID is persisted and excluded from diagnostics. Play Games reads the application's declared Games ID from manifest metadata, loads achievement definitions and player progress into the SDK's `DataHolder` contract, and returns score-submission results for daily, weekly and all-time spans. Score tags are optional.
 
